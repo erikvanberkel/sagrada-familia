@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building the Sagrada Família, 1882 to today</title>
+<style>
+  :root {
+    --ink: #2b241b;
+    --muted: #6e6352;
+    --paper: rgba(252, 249, 242, 0.84);
+    --line: rgba(43, 36, 27, 0.14);
+    --accent: #b8452f;
+    --gold: #c2932a;
+    --forecast: #3f79b8;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    overflow: hidden;
+    background: #dde6ea;
+    color: var(--ink);
+    font: 14px/1.45 var(--sans);
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #scene:active { cursor: grabbing; }
+
+  .panel {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 24px rgba(40, 30, 15, 0.12);
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0;
+  }
+
+  /* top left: where we are in time */
+  #hud {
+    position: fixed; top: 20px; left: 24px;
+    pointer-events: none;
+    text-shadow: 0 0 14px rgba(255, 255, 255, 0.75), 0 0 3px rgba(255, 255, 255, 0.6);
+  }
+  #hud h1 { font: 600 11px/1.3 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; margin: 0; color: var(--ink); }
+  #year {
+    font: 500 clamp(64px, 9.5vw, 128px)/0.95 var(--serif);
+    font-variant-numeric: lining-nums tabular-nums;
+    letter-spacing: -0.02em;
+    margin: 4px 0 2px -4px;
+  }
+  .is-forecast #year { color: var(--forecast); }
+  #era { font: 500 17px/1.25 var(--serif); }
+  #era-note { color: var(--muted); font-size: 12.5px; }
+  #projection {
+    display: inline-block; margin-top: 10px; padding: 4px 10px;
+    border-radius: 999px; background: var(--forecast); color: #fff;
+    font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; text-shadow: none;
+  }
+  #projection[hidden] { display: none; }
+
+  /* top right: numbers and current work */
+  #side { position: fixed; top: 20px; right: 20px; width: 290px; padding: 14px 16px 12px; }
+  #stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  #stats div b { display: block; font: 500 20px/1.2 var(--serif); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+  #stats div span { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  #work-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 38vh; overflow: auto; }
+  #work-list li { padding: 5px 0 7px; font-size: 13px; }
+  #work-list li i { display: block; height: 3px; margin-top: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  #work-list li b { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+  #work-list li.planned b { background: var(--forecast); }
+  #work-list li.idle { color: var(--muted); font-style: italic; }
+
+  /* bottom: story card and timeline */
+  #bottom { position: fixed; left: 20px; right: 20px; bottom: 18px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
+  #bottom > * { pointer-events: auto; }
+  #card {
+    align-self: flex-start; width: min(430px, 100%); padding: 14px 18px 15px;
+    opacity: 0; transform: translateY(8px);
+  }
+  #card.show { opacity: 1; transform: none; transition: opacity 0.45s ease, transform 0.45s ease; }
+  #card-date { color: var(--accent); }
+  .is-forecast #card-date { color: var(--forecast); }
+  #card-title { font: 500 23px/1.2 var(--serif); margin: 3px 0 6px; }
+  #card-text { margin: 0; color: #453b2e; font-size: 13.5px; }
+
+  #timeline { display: flex; align-items: center; gap: 16px; padding: 12px 16px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  #play {
+    flex: none; min-width: 112px; height: 38px; padding: 0 16px;
+    border: 0; border-radius: 999px; background: var(--ink); color: #fbf7ee;
+    font-weight: 600; letter-spacing: 0.02em;
+  }
+  #play:hover { background: #45392b; }
+  #play:focus-visible, .seg button:focus-visible, .tick:focus-visible, #slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #track { position: relative; flex: 1; min-width: 0; padding: 14px 0 16px; }
+  #ticks, #scale, #forecast-wrap { position: absolute; left: 8px; right: 8px; }
+  #ticks { top: 0; height: 14px; }
+  .tick {
+    position: absolute; bottom: 0; width: 13px; height: 14px; margin-left: -6.5px; padding: 0;
+    border: 0; background: none;
+  }
+  .tick::after { content: ""; position: absolute; left: 6px; bottom: 1px; width: 1.5px; height: 6px; background: var(--muted); border-radius: 1px; }
+  .tick.major::after { height: 10px; background: var(--ink); }
+  .tick.future::after { background: var(--forecast); }
+  .tick.current::after { background: var(--accent); width: 3px; left: 5px; height: 12px; }
+  .tick:hover::after { background: var(--accent); }
+  #forecast-wrap { top: 14px; height: 6px; margin-top: 5px; pointer-events: none; }
+  #forecast-zone {
+    position: absolute; right: 0; top: 0; bottom: 0; border-radius: 0 3px 3px 0;
+    background: repeating-linear-gradient(135deg, rgba(63, 121, 184, 0.55) 0 3px, rgba(63, 121, 184, 0.15) 3px 6px);
+  }
+  #slider {
+    -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 16px; margin: 0;
+    background: transparent; cursor: pointer; position: relative;
+  }
+  #slider::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(to right, var(--accent) var(--fill, 0%), rgba(43, 36, 27, 0.18) var(--fill, 0%));
+  }
+  #slider::-moz-range-track { height: 6px; border-radius: 3px; background: rgba(43, 36, 27, 0.18); }
+  #slider::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+  #slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  }
+  #slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--ink); }
+  #scale { bottom: 0; height: 14px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; pointer-events: none; }
+  #scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  #scale span.today { color: var(--ink); font-weight: 600; }
+
+  .seg { flex: none; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(43, 36, 27, 0.08); }
+  .seg button { border: 0; background: none; height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; color: var(--muted); }
+  .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+  .seg .seg-label { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0 4px 0 9px; }
+
+  #hint { position: fixed; right: 22px; bottom: 96px; font-size: 11.5px; color: rgba(43, 36, 27, 0.6); text-shadow: 0 0 8px rgba(255, 255, 255, 0.8); pointer-events: none; }
+  #fatal { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #f4efe4; font: 18px var(--serif); }
+  #fatal[hidden] { display: none; }
+
+  @media (max-width: 860px) {
+    #side { width: 232px; padding: 10px 12px; top: 12px; right: 12px; }
+    #stats div b { font-size: 16px; }
+    #work-list { max-height: 22vh; }
+    #hud { top: 12px; left: 14px; }
+    #timeline { flex-wrap: wrap; gap: 10px 12px; }
+    #track { order: -1; flex-basis: 100%; }
+    #hint { display: none; }
+    #bottom { left: 10px; right: 10px; bottom: 10px; }
+  }
+  @media (max-width: 560px) {
+    #side { display: none; }
+    #card-text { font-size: 12.5px; }
+    .seg .seg-label { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #card.show { transition: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="3D model of the Sagrada Família at the selected year"></canvas>
+
+<header id="hud">
+  <h1>Basílica de la Sagrada Família · Barcelona</h1>
+  <div id="year" aria-live="off">1882</div>
+  <div id="era"></div>
+  <div id="era-note"></div>
+  <div id="projection" hidden>Forecast · not yet built</div>
+</header>
+
+<aside id="side" class="panel">
+  <div id="stats">
+    <div><b id="stat-height">—</b><span>Height</span></div>
+    <div><b id="stat-towers">0 / 18</b><span>Towers</span></div>
+    <div><b id="stat-elapsed">0 yrs</b><span>Under way</span></div>
+  </div>
+  <p class="eyebrow" id="work-title">Being built now</p>
+  <ul id="work-list"></ul>
+</aside>
+
+<div id="hint">Drag to orbit · scroll to zoom · right-drag to pan · space to play</div>
+
+<div id="bottom">
+  <article id="card" class="panel" aria-live="polite">
+    <p class="eyebrow" id="card-date"></p>
+    <h2 id="card-title"></h2>
+    <p id="card-text"></p>
+  </article>
+
+  <div id="timeline" class="panel">
+    <button id="play" type="button">Play</button>
+    <div id="track">
+      <div id="ticks"></div>
+      <div id="forecast-wrap"><div id="forecast-zone"></div></div>
+      <input id="slider" type="range" aria-label="Year">
+      <div id="scale"></div>
+    </div>
+    <div id="speed" class="seg" role="group" aria-label="Playback speed">
+      <span class="seg-label">Speed</span>
+      <button type="button" data-speed="1" aria-pressed="false">Slow</button>
+      <button type="button" data-speed="2" aria-pressed="true">Normal</button>
+      <button type="button" data-speed="5" aria-pressed="false">Fast</button>
+      <button type="button" data-speed="14" aria-pressed="false">Skim</button>
+    </div>
+    <div class="seg">
+      <button id="auto" type="button" aria-pressed="true" title="Let the camera circle and follow the building as it grows">Auto camera</button>
+    </div>
+  </div>
+</div>
+
+<div id="fatal" hidden>This simulation needs WebGL, which your browser could not start.</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/model.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

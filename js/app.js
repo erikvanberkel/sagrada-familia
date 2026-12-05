@@ -1,0 +1,789 @@
+/* Sagrada Família — scene, playback and interface. */
+(function () {
+  const SF = window.SF;
+  const V3 = THREE.Vector3;
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => t * t * (3 - 2 * t);
+
+  function mulberry32(seed) {
+    return function () {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ---------- renderer and scene ---------- */
+
+  const canvas = $('scene');
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  } catch (e) {
+    $('fatal').hidden = false;
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.localClippingEnabled = true;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xdde6ea, 700, 2400);
+  {
+    // sky dome: fog-coloured at the horizon so the ground fades into it
+    const R = 5200;
+    const geo = new THREE.SphereGeometry(R, 32, 16);
+    const horizon = new THREE.Color(0xdde6ea), zenith = new THREE.Color(0x4f93d8), c = new THREE.Color();
+    const cols = [];
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.min(1, Math.max(0, pos.getY(i) / R));
+      c.copy(horizon).lerp(zenith, Math.pow(t, 0.42));
+      cols.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
+    scene.background = horizon;
+  }
+
+  const camera = new THREE.PerspectiveCamera(38, 1, 2, 12000);
+
+  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x8a7f6a, 1.35));
+  const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+  sun.position.set(260, 330, 190);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -260, right: 260, top: 260, bottom: -260, near: 50, far: 900 });
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.6;
+  sun.shadow.camera.updateProjectionMatrix();
+  scene.add(sun);
+
+  /* ---------- ground and city ---------- */
+
+  const FIELD = new THREE.Color(0xa5a871);
+  const STREET = new THREE.Color(0x8b8a86);
+  const PAVING = new THREE.Color(0xc4bcae);
+  const PARK = new THREE.Color(0x86a364);
+
+  const groundMat = new THREE.MeshStandardMaterial({ color: FIELD.clone(), roughness: 1 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const PITCH = 140, BLOCK = 118, CHAMFER = 16;
+  function chamferShape(size, ch) {
+    const h = size / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-h + ch, -h);
+    s.lineTo(h - ch, -h);
+    s.lineTo(h, -h + ch);
+    s.lineTo(h, h - ch);
+    s.lineTo(h - ch, h);
+    s.lineTo(-h + ch, h);
+    s.lineTo(-h, h - ch);
+    s.lineTo(-h, -h + ch);
+    s.closePath();
+    return s;
+  }
+  const plotGeo = new THREE.ShapeGeometry(chamferShape(BLOCK, CHAMFER));
+  plotGeo.rotateX(-Math.PI / 2);
+  const blockShape = chamferShape(BLOCK, CHAMFER);
+  blockShape.holes.push(chamferShape(BLOCK - 46, CHAMFER * 0.55));
+  const blockGeo = new THREE.ExtrudeGeometry(blockShape, { depth: 1, bevelEnabled: false });
+  blockGeo.rotateX(-Math.PI / 2);
+
+  const rng = mulberry32(1882);
+  const blockTints = [0xd2ccc3, 0xc8c2b8, 0xd9d4cc, 0xc4bdb2, 0xcfc9c0, 0xd6cfc2];
+  const roofMats = [0xb98a72, 0xae8068, 0xc0957c].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  const cityBlocks = [];
+  const parks = [];
+  for (let i = -4; i <= 4; i++) {
+    for (let j = -4; j <= 4; j++) {
+      const plotMat = new THREE.MeshStandardMaterial({ color: FIELD.clone(), roughness: 1 });
+      const plot = new THREE.Mesh(plotGeo, plotMat);
+      plot.position.set(i * PITCH, 0.06, j * PITCH);
+      plot.receiveShadow = true;
+      scene.add(plot);
+      if (i === 0 && j === 0) {
+        plotMat.color.set(0xbfb196); // the building site itself
+        continue;
+      }
+      if (j === 0 && Math.abs(i) === 1) {
+        // Plaça de Gaudí (east) and Plaça de la Sagrada Família (west)
+        parks.push({ x: i * PITCH, z: 0, plotMat, year: i > 0 ? 1981 : 1928, pond: i > 0 });
+        continue;
+      }
+      const ring = Math.max(Math.abs(i), Math.abs(j));
+      const year = 1898 + rng() * 52 + (ring === 1 ? 14 : 0);
+      // ExtrudeGeometry groups: 0 = caps (the roof), 1 = walls
+      const mesh = new THREE.Mesh(blockGeo, [
+        roofMats[Math.floor(rng() * roofMats.length)],
+        new THREE.MeshStandardMaterial({ color: blockTints[Math.floor(rng() * blockTints.length)], roughness: 0.95 }),
+      ]);
+      mesh.position.set(i * PITCH, 0, j * PITCH);
+      mesh.castShadow = ring <= 2;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      cityBlocks.push({ mesh, plotMat, year, height: 15 + rng() * 9 });
+    }
+  }
+
+  // park trees and the pond of Plaça de Gaudí
+  const TREES_PER_PARK = 46;
+  const treeGeo = new THREE.ConeGeometry(3.4, 10, 6);
+  treeGeo.translate(0, 6.5, 0);
+  const trees = new THREE.InstancedMesh(
+    treeGeo,
+    new THREE.MeshStandardMaterial({ color: 0x4f7f45, roughness: 1, flatShading: true }),
+    TREES_PER_PARK * parks.length
+  );
+  trees.castShadow = true;
+  scene.add(trees);
+  const treeSpots = [];
+  parks.forEach((p) => {
+    if (p.pond) {
+      const pond = new THREE.Mesh(
+        new THREE.CircleGeometry(21, 28),
+        new THREE.MeshStandardMaterial({ color: 0x5e93b0, roughness: 0.25 })
+      );
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.set(p.x - 8, 0.12, p.z);
+      pond.scale.set(1, 1.5, 1);
+      scene.add(pond);
+      p.pondMesh = pond;
+    }
+    let placed = 0;
+    while (placed < TREES_PER_PARK) {
+      const x = (rng() - 0.5) * (BLOCK - 22);
+      const z = (rng() - 0.5) * (BLOCK - 22);
+      if (p.pond && Math.hypot((x + 8) / 25, z / 36) < 1) continue;
+      treeSpots.push({ park: p, x: p.x + x, z: p.z + z, s: 0.7 + rng() * 0.6, delay: rng() * 6 });
+      placed++;
+    }
+  });
+  let lastTreeYear = -1;
+  const _m4 = new THREE.Matrix4();
+  function updateTrees(year) {
+    if (Math.abs(year - lastTreeYear) < 0.2) return;
+    lastTreeYear = year;
+    treeSpots.forEach((t, i) => {
+      const s = t.s * smooth(clamp((year - t.park.year - t.delay) / 10, 0, 1));
+      _m4.makeScale(s, s, s).setPosition(t.x, 0, t.z);
+      trees.setMatrixAt(i, _m4);
+    });
+    trees.instanceMatrix.needsUpdate = true;
+  }
+
+  function updateCity(year) {
+    groundMat.color.copy(FIELD).lerp(STREET, smooth(clamp((year - 1895) / 70, 0, 1)));
+    for (const b of cityBlocks) {
+      const t = smooth(clamp((year - b.year) / 7, 0, 1));
+      b.mesh.visible = t > 0;
+      b.mesh.scale.y = Math.max(0.001, t * b.height);
+      b.plotMat.color.copy(FIELD).lerp(PAVING, clamp((year - b.year + 3) / 4, 0, 1));
+    }
+    for (const p of parks) {
+      const t = clamp((year - p.year + 2) / 4, 0, 1);
+      p.plotMat.color.copy(FIELD).lerp(PARK, t);
+      if (p.pondMesh) p.pondMesh.visible = year >= p.year;
+    }
+    updateTrees(year);
+  }
+
+  /* ---------- the basilica ---------- */
+
+  const building = new THREE.Group();
+  building.position.z = -6;
+  scene.add(building);
+  const BZ = building.position.z;
+
+  const PLANNED_TINT = new THREE.Color(0xa9c8ea);
+  function makeMaterial(key, plane, planned) {
+    const def = SF.palette[key];
+    const m = new THREE.MeshStandardMaterial({
+      color: def.color,
+      roughness: def.rough === undefined ? 0.92 : def.rough,
+      emissive: def.emissive || 0x000000,
+      emissiveIntensity: def.emissiveIntensity === undefined ? 0.45 : def.emissiveIntensity,
+      flatShading: true,
+      side: THREE.DoubleSide,
+      clippingPlanes: [plane],
+      clipShadows: true,
+    });
+    if (planned) m.color.lerp(PLANNED_TINT, 0.55);
+    return m;
+  }
+
+  // Scaffolding: a lattice that hugs the growing edge of each part.
+  function cylLattice(seg, levels) {
+    const p = [];
+    for (let i = 0; i < seg; i++) {
+      const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+      const x0 = Math.cos(a0), z0 = Math.sin(a0), x1 = Math.cos(a1), z1 = Math.sin(a1);
+      p.push(x0, 0, z0, x0, 1, z0);
+      for (let l = 0; l <= levels; l++) p.push(x0, l / levels, z0, x1, l / levels, z1);
+      for (let l = 0; l < levels; l++) p.push(x0, l / levels, z0, x1, (l + 1) / levels, z1);
+    }
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  }
+  function boxLattice(w, d, levels) {
+    const hw = w / 2, hd = d / 2;
+    const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]];
+    const ring = [];
+    for (let c = 0; c < 4; c++) {
+      const [ax, az] = corners[c], [bx, bz] = corners[(c + 1) % 4];
+      const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 4.5));
+      for (let i = 0; i < n; i++) ring.push([lerp(ax, bx, i / n), lerp(az, bz, i / n)]);
+    }
+    const p = [];
+    ring.forEach(([x0, z0], i) => {
+      const [x1, z1] = ring[(i + 1) % ring.length];
+      p.push(x0, 0, z0, x0, 1, z0);
+      for (let l = 0; l <= levels; l++) p.push(x0, l / levels, z0, x1, l / levels, z1);
+      for (let l = 0; l < levels; l++) p.push(x0, l / levels, z0, x1, (l + 1) / levels, z1);
+    });
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  }
+  const timberMat = new THREE.LineBasicMaterial({ color: 0x5e4226 });
+  const steelMat = new THREE.LineBasicMaterial({ color: 0x59636b });
+  const nettingMat = new THREE.MeshBasicMaterial({
+    color: 0x9fc4b8, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const unitCylLattice = cylLattice(12, 3);
+  const unitCylNet = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
+  unitCylNet.translate(0, 0.5, 0);
+
+  const defs = SF.buildParts();
+  const parts = SF.schedule.map((s) => {
+    const d = defs[s.id];
+    const plane = new THREE.Plane(new V3(0, -1, 0), 0);
+    const group = new THREE.Group();
+    const mats = {};
+    const bbox = new THREE.Box3();
+    for (const [key, geo] of d.geometries) {
+      mats[key] = makeMaterial(key, plane, s.planned);
+      const mesh = new THREE.Mesh(geo, mats[key]);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+      geo.computeBoundingBox();
+      bbox.union(geo.boundingBox);
+    }
+    building.add(group);
+
+    const modern = s.keys[0][0] >= 1950;
+    const scaffold = new THREE.Group();
+    const size = bbox.getSize(new V3());
+    const centre = bbox.getCenter(new V3());
+    if (d.tower) {
+      scaffold.add(new THREE.LineSegments(unitCylLattice, modern ? steelMat : timberMat));
+      if (modern) scaffold.add(new THREE.Mesh(unitCylNet, nettingMat));
+      scaffold.position.set(d.tower.x, 0, d.tower.z);
+    } else {
+      const w = size.x + 3, dd = size.z + 3;
+      scaffold.add(new THREE.LineSegments(boxLattice(w, dd, 3), modern ? steelMat : timberMat));
+      if (modern) {
+        const net = new THREE.BoxGeometry(w, 1, dd);
+        net.setIndex(Array.from(net.index.array).filter((_, i) => i < 12 || i >= 24)); // drop top and bottom
+        net.translate(0, 0.5, 0);
+        scaffold.add(new THREE.Mesh(net, nettingMat));
+      }
+      scaffold.position.set(centre.x, 0, centre.z);
+    }
+    scaffold.visible = false;
+    building.add(scaffold);
+
+    return {
+      ...s, plane, group, mats, scaffold, tower: d.tower,
+      yMin: bbox.min.y, yMax: bbox.max.y,
+      scaffoldH: Math.min(10, (bbox.max.y - bbox.min.y) * 0.6),
+      progress: -1, top: 0,
+    };
+  });
+  const partById = Object.fromEntries(parts.map((p) => [p.id, p]));
+
+  const BRICK = new THREE.Color(SF.palette.brick.color);
+  const TILE = new THREE.Color(SF.palette.roofTile.color);
+  const CHARRED = new THREE.Color(0x2b2622);
+
+  function updateParts(year) {
+    let highest = 0;
+    for (const p of parts) {
+      const prog = SF.progressAt(p.keys, year);
+      p.progress = prog;
+      p.group.visible = prog > 0;
+      const building_ = prog > 0 && prog < 1;
+      p.top = prog > 0 ? p.yMin + prog * (p.yMax - p.yMin) : 0;
+      p.plane.constant = prog >= 1 ? 1e6 : p.top;
+      if (prog > 0 && !p.minor) highest = Math.max(highest, p.top);
+
+      p.scaffold.visible = building_;
+      if (building_) {
+        const h = p.scaffoldH;
+        const y = Math.max(p.yMin, p.top - h * 0.75);
+        p.scaffold.position.y = y;
+        if (p.tower) {
+          const r = p.tower.r(Math.max(p.yMin, p.top - 3)) + 1.5;
+          p.scaffold.scale.set(r, h, r);
+        } else {
+          p.scaffold.scale.set(1, h, 1);
+        }
+      }
+    }
+    // Gaudí's workshop burns in July 1936 and its ruin is cleared after the war
+    const ws = partById.workshop;
+    const burnt = year >= 1936.56;
+    ws.mats.brick.color.copy(burnt ? CHARRED : BRICK);
+    ws.mats.roofTile.color.copy(burnt ? CHARRED : TILE);
+    if (burnt) {
+      const gone = clamp((year - 1939.4) / 1.5, 0, 1);
+      ws.group.visible = gone < 1;
+      ws.plane.constant = lerp(ws.yMax * 0.7, 0, gone);
+    }
+    return highest;
+  }
+
+  /* ---------- cranes ---------- */
+
+  const craneYellow = new THREE.MeshStandardMaterial({ color: 0xe8b21e, roughness: 0.6 });
+  const craneGrey = new THREE.MeshStandardMaterial({ color: 0x6b6f73, roughness: 0.8 });
+  const craneWhite = new THREE.MeshStandardMaterial({ color: 0xf0f0ee, roughness: 0.6 });
+  const mastGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
+  mastGeo.translate(0, 0.5, 0);
+  const cranes = SF.cranes.map((c, i) => {
+    const g = new THREE.Group();
+    g.position.set(c.x, 0, c.z);
+    const mast = new THREE.Mesh(mastGeo, craneYellow);
+    mast.castShadow = true;
+    g.add(mast);
+    const head = new THREE.Group();
+    const add = (geo, mat, x, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      head.add(m);
+      return m;
+    };
+    add(new THREE.BoxGeometry(c.jib, 1.3, 1.3), craneYellow, c.jib / 2, 0, 0);
+    add(new THREE.BoxGeometry(14, 1.3, 1.3), craneYellow, -7, 0, 0);
+    add(new THREE.BoxGeometry(4.5, 3.2, 2.6), craneGrey, -11.5, -1.6, 0);
+    add(new THREE.CylinderGeometry(0, 1.6, 8, 4), craneYellow, 0, 4.6, 0);
+    add(new THREE.BoxGeometry(2.6, 2.6, 2.6), craneWhite, 2, -1.9, 1.6);
+    const cable = add(new THREE.BoxGeometry(0.18, 1, 0.18), craneGrey, c.jib * 0.62, -0.5, 0);
+    cable.geometry.translate(0, -0.5, 0);
+    cable.scale.y = 22;
+    cable.position.y = -0.6;
+    add(new THREE.BoxGeometry(1.6, 1.2, 1.6), craneGrey, c.jib * 0.62, -23, 0);
+    g.add(head);
+    building.add(g);
+    return { ...c, g, mast, head, phase: i * 1.7 };
+  });
+
+  function updateCranes(year, t, animate) {
+    for (const c of cranes) {
+      const f = smooth(clamp((year - c.from) / 0.8, 0, 1)) * smooth(clamp((c.to - year) / 0.6, 0, 1));
+      c.g.visible = f > 0.001;
+      if (!c.g.visible) continue;
+      c.mast.scale.y = Math.max(0.01, c.h * f);
+      c.head.position.y = c.h * f;
+      if (animate) c.head.rotation.y = c.phase + Math.sin(t * 0.22 + c.phase) * 1.3;
+    }
+  }
+
+  /* ---------- the fire of 1936 ---------- */
+
+  const puffTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.45)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const fireSources = [
+    { x: -42, y: 4, z: -40 + BZ },
+    { x: -6, y: 7, z: -30 + BZ },
+    { x: 8, y: 7, z: -26 + BZ },
+  ];
+  const puffs = [];
+  for (let i = 0; i < 54; i++) {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: 0, fog: false })
+    );
+    sprite.visible = false;
+    scene.add(sprite);
+    puffs.push({ sprite, life: 1, age: 1 + i / 54, src: fireSources[i % 3], flame: i % 4 === 0, dx: 0, dz: 0 });
+  }
+  function updateFire(year, dt) {
+    const burning = year >= 1936.56 && year < 1939.3;
+    const fierce = year < 1937.3;
+    for (const p of puffs) {
+      p.age += dt / p.life;
+      if (p.age >= 1) {
+        if (!burning) {
+          p.sprite.visible = false;
+          continue;
+        }
+        p.age = 0;
+        p.life = 2.2 + Math.random() * 2.2;
+        p.dx = (Math.random() - 0.5) * 6 + 5;
+        p.dz = (Math.random() - 0.5) * 6;
+        p.ox = (Math.random() - 0.5) * 8;
+        p.oz = (Math.random() - 0.5) * 6;
+        p.isFlame = p.flame && fierce;
+        p.sprite.visible = true;
+      }
+      if (!p.sprite.visible) continue;
+      const a = p.age;
+      const m = p.sprite.material;
+      if (p.isFlame) {
+        p.sprite.position.set(p.src.x + p.ox, p.src.y + a * 9, p.src.z + p.oz);
+        p.sprite.scale.setScalar(5 + a * 5);
+        m.color.setRGB(1, 0.55 - a * 0.3, 0.12);
+        m.opacity = (1 - a) * 0.9;
+      } else {
+        p.sprite.position.set(p.src.x + p.ox + p.dx * a * 3, p.src.y + 4 + a * 55, p.src.z + p.oz + p.dz * a * 3);
+        p.sprite.scale.setScalar(9 + a * 30);
+        m.color.setScalar(fierce ? 0.16 : 0.42);
+        m.opacity = Math.sin(a * Math.PI) * (fierce ? 0.6 : 0.22);
+      }
+    }
+  }
+
+  /* ---------- camera: a small orbit control ---------- */
+
+  const cam = {
+    target: new V3(0, 12, BZ),
+    theta: 0.95, // azimuth, measured from +Z towards +X
+    phi: 1.36, // polar angle from straight up
+    radius: 150,
+    auto: true,
+  };
+  function applyCamera() {
+    const sp = Math.sin(cam.phi);
+    camera.position.set(
+      cam.target.x + cam.radius * sp * Math.sin(cam.theta),
+      cam.target.y + cam.radius * Math.cos(cam.phi),
+      cam.target.z + cam.radius * sp * Math.cos(cam.theta)
+    );
+    camera.lookAt(cam.target);
+  }
+  function setAuto(on) {
+    cam.auto = on;
+    $('auto').setAttribute('aria-pressed', String(on));
+  }
+  {
+    const pointers = new Map();
+    let pinch = 0;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey });
+      setAuto(false);
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) cam.radius = clamp((cam.radius * pinch) / d, 60, 900);
+        pinch = d;
+      } else if (p.button === 2 || p.shift) {
+        const k = cam.radius / 900;
+        const right = new V3().setFromMatrixColumn(camera.matrixWorld, 0);
+        cam.target.addScaledVector(right, -dx * k);
+        cam.target.y = clamp(cam.target.y + dy * k, 0, 170);
+      } else {
+        cam.theta -= dx * 0.005;
+        cam.phi = clamp(cam.phi - dy * 0.004, 0.25, 1.53);
+      }
+    });
+    const release = (e) => {
+      pointers.delete(e.pointerId);
+      pinch = 0;
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        setAuto(false);
+        cam.radius = clamp(cam.radius * Math.exp(e.deltaY * 0.001), 60, 900);
+      },
+      { passive: false }
+    );
+  }
+  const autoRadius = (highest) => clamp(135 + highest * 1.4, 150, 400);
+  function updateAutoCamera(highest, dt) {
+    if (!cam.auto) return;
+    const k = 1 - Math.exp(-dt * 1.2);
+    cam.theta += dt * 0.06;
+    cam.target.x = lerp(cam.target.x, 0, k);
+    cam.target.z = lerp(cam.target.z, BZ, k);
+    cam.target.y = lerp(cam.target.y, clamp(highest * 0.42, 10, 74), k);
+    cam.radius = lerp(cam.radius, autoRadius(highest), k);
+    cam.phi = lerp(cam.phi, 1.36, k);
+  }
+
+  /* ---------- playback state and interface ---------- */
+
+  const state = { year: SF.START, playing: false, speed: 2, holdUntil: 0 };
+  const ui = {
+    year: $('year'), era: $('era'), eraNote: $('era-note'), height: $('stat-height'), elapsed: $('stat-elapsed'),
+    towers: $('stat-towers'), work: $('work-list'), workTitle: $('work-title'), card: $('card'),
+    cardDate: $('card-date'), cardTitle: $('card-title'), cardText: $('card-text'),
+    slider: $('slider'), ticks: $('ticks'), play: $('play'), projection: $('projection'), forecast: $('forecast-zone'),
+  };
+  const SPAN = SF.END - SF.START;
+  const pct = (year) => ((year - SF.START) / SPAN) * 100;
+
+  ui.slider.min = SF.START;
+  ui.slider.max = SF.END;
+  ui.slider.step = 0.05;
+  ui.forecast.style.left = pct(SF.TODAY) + '%';
+  SF.milestones.forEach((m) => {
+    const b = document.createElement('button');
+    b.className = 'tick' + (m.hold ? ' major' : '') + (m.year > SF.TODAY ? ' future' : '');
+    b.style.left = pct(m.year) + '%';
+    b.title = `${m.date} — ${m.title}`;
+    b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', () => {
+      state.playing = false;
+      setYear(m.year);
+    });
+    ui.ticks.appendChild(b);
+  });
+
+  [1882, 1900, 1926, 1950, 1975, 2000].forEach((y) => {
+    const s = document.createElement('span');
+    s.style.left = pct(y) + '%';
+    s.textContent = y;
+    $('scale').appendChild(s);
+  });
+  {
+    const s = document.createElement('span');
+    s.className = 'today';
+    s.style.left = pct(SF.TODAY) + '%';
+    s.textContent = 'Today';
+    $('scale').appendChild(s);
+  }
+
+  const TOWER_IDS = parts.filter((p) => /T\d$|^ev|^mary$|^jesus$/.test(p.id)).map((p) => p.id);
+  let shownMilestone = null;
+  let shownWork = '';
+
+  function setYear(y) {
+    state.year = clamp(y, SF.START, SF.END);
+    state.holdUntil = 0;
+  }
+
+  function refreshUI(highest) {
+    const y = state.year;
+    ui.year.textContent = Math.floor(y);
+    ui.slider.value = y;
+    ui.slider.style.setProperty('--fill', pct(y) + '%');
+
+    const era = SF.eras.find((e) => y >= e.from && y < e.to) || SF.eras[0];
+    if (ui.era.textContent !== era.name) {
+      ui.era.textContent = era.name;
+      ui.eraNote.textContent = era.note;
+    }
+    ui.height.textContent = highest > 0 ? highest.toFixed(1) + ' m' : '—';
+    ui.elapsed.textContent = Math.max(0, Math.floor(y - SF.START)) + ' yrs';
+    const done = TOWER_IDS.filter((id) => partById[id].progress >= 1).length;
+    ui.towers.textContent = done + ' / 18';
+
+    const future = y > SF.TODAY + 0.01;
+    ui.projection.hidden = !future;
+    document.body.classList.toggle('is-forecast', future);
+
+    // milestone card: the latest event at or before the current date
+    let m = null;
+    for (const c of SF.milestones) if (c.year <= y + 1e-6) m = c;
+    if (m !== shownMilestone) {
+      shownMilestone = m;
+      ui.card.classList.remove('show');
+      if (m) {
+        void ui.card.offsetWidth; // restart the transition
+        ui.cardDate.textContent = m.date;
+        ui.cardTitle.textContent = m.title;
+        ui.cardText.textContent = m.text;
+        ui.card.classList.add('show');
+      }
+      ui.ticks.querySelectorAll('.tick').forEach((t, i) => t.classList.toggle('current', SF.milestones[i] === m));
+    }
+
+    // what is being built right now
+    const active = parts.filter((p) => !p.minor && p.progress > 0 && p.progress < 1);
+    const key = active.map((p) => p.id).join(',');
+    if (key !== shownWork) {
+      shownWork = key;
+      ui.work.textContent = '';
+      for (const p of active) {
+        const li = document.createElement('li');
+        if (p.planned) li.className = 'planned';
+        const name = document.createElement('span');
+        name.textContent = p.label;
+        const bar = document.createElement('i');
+        bar.appendChild(document.createElement('b'));
+        li.append(name, bar);
+        li.dataset.id = p.id;
+        ui.work.appendChild(li);
+      }
+      if (!active.length) {
+        const li = document.createElement('li');
+        li.className = 'idle';
+        li.textContent =
+          y < 1882.21 ? 'Open fields.'
+          : y >= 1936.56 && y < 1939.3 ? 'Work has stopped.'
+          : y >= 1930 && y < 1954 ? 'Repairs and sculpture only.'
+          : y >= SF.END - 0.2 ? 'Nothing. The church is finished.'
+          : 'Between phases.';
+        ui.work.appendChild(li);
+      }
+    }
+    for (const li of ui.work.children) {
+      const p = partById[li.dataset.id];
+      if (p) li.querySelector('b').style.width = (p.progress * 100).toFixed(1) + '%';
+    }
+
+    const atEnd = y >= SF.END - 0.01;
+    const label = state.playing ? 'Pause' : atEnd ? 'Replay' : Math.abs(y - SF.TODAY) < 0.02 ? 'Play forecast' : 'Play';
+    if (ui.play.dataset.label !== label) {
+      ui.play.dataset.label = label;
+      ui.play.textContent = label;
+      ui.play.classList.toggle('playing', state.playing);
+    }
+  }
+
+  function togglePlay() {
+    if (state.playing) {
+      state.playing = false;
+      return;
+    }
+    if (state.year >= SF.END - 0.01) setYear(SF.START);
+    state.playing = true;
+    state.holdUntil = 0;
+  }
+  ui.play.addEventListener('click', togglePlay);
+  ui.slider.addEventListener('input', () => {
+    state.playing = false;
+    setYear(parseFloat(ui.slider.value));
+  });
+  document.querySelectorAll('#speed button').forEach((b) =>
+    b.addEventListener('click', () => {
+      state.speed = parseFloat(b.dataset.speed);
+      document.querySelectorAll('#speed button').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+    })
+  );
+  $('auto').addEventListener('click', () => setAuto(!cam.auto));
+  window.addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('button, input')) {
+      if (e.code === 'Space' && e.target === ui.slider) e.preventDefault();
+      else return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.code === 'ArrowRight') {
+      state.playing = false;
+      setYear(Math.floor(state.year) + 1);
+    } else if (e.code === 'ArrowLeft') {
+      state.playing = false;
+      setYear(Math.ceil(state.year) - 1);
+    }
+  });
+
+  function advance(dt, now) {
+    if (!state.playing || now < state.holdUntil) return;
+    const from = state.year;
+    let to = from + state.speed * dt;
+    // linger on the major events, unless the user asked for top speed
+    if (state.speed <= 5) {
+      const m = SF.milestones.find((c) => c.hold && c.year > from + 1e-6 && c.year <= to);
+      if (m) {
+        to = m.year;
+        state.holdUntil = now + (state.speed <= 2 ? 3400 : 2200);
+      }
+    }
+    if (from < SF.TODAY - 1e-6 && to >= SF.TODAY) {
+      to = SF.TODAY; // stop at the present; the rest is a forecast
+      state.playing = false;
+    }
+    if (to >= SF.END) {
+      to = SF.END;
+      state.playing = false;
+    }
+    state.year = to;
+  }
+
+  /* ---------- main loop ---------- */
+
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.fov = w < h ? 52 : 38;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  let last = performance.now();
+  let clock = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    clock += dt;
+    resize();
+    advance(dt, now);
+    const highest = updateParts(state.year);
+    updateCity(state.year);
+    updateCranes(state.year, clock, state.playing);
+    updateFire(state.year, dt);
+    updateAutoCamera(highest, dt);
+    applyCamera();
+    refreshUI(highest);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  // Deep link: index.html#1926 opens paused on that year.
+  function openAtHash() {
+    const y = parseFloat(location.hash.slice(1));
+    if (!(y >= SF.START && y <= SF.END)) return false;
+    state.playing = false;
+    setYear(y);
+    const h = updateParts(state.year);
+    cam.target.y = clamp(h * 0.42, 10, 74);
+    cam.radius = autoRadius(h);
+    return true;
+  }
+  window.addEventListener('hashchange', openAtHash);
+  if (!openAtHash()) {
+    state.playing = true;
+    state.holdUntil = performance.now() + 900;
+  }
+  SF.debug = { state, cam, parts, setYear };
+  requestAnimationFrame(frame);
+})();
