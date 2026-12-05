@@ -180,16 +180,6 @@
       g.fill();
     });
   }
-  function glowTexture() {
-    return canvasTexture(128, 128, (g, w, h) => {
-      const grad = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-      grad.addColorStop(0, 'rgba(255,255,255,1)');
-      grad.addColorStop(0.45, 'rgba(255,255,255,0.4)');
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grad;
-      g.fillRect(0, 0, w, h);
-    });
-  }
   function rosetteTexture() {
     return canvasTexture(128, 128, (g, w, h) => {
       g.fillStyle = '#fff6d6';
@@ -831,7 +821,6 @@
       'The high windows',
       'Gaudí wanted the upper windows nearly colourless. Light from them falls on the vaults and the tops of the columns, so the ceiling glows while the colour stays down among the people.',
     ];
-    const pools = [];
     for (const s of [-1, 1]) {
       const low = s > 0 ? GLASS.eastLow : GLASS.westLow, up = s > 0 ? GLASS.eastUp : GLASS.westUp;
       const high = s > 0 ? GLASS.eastHigh : GLASS.westHigh;
@@ -842,7 +831,6 @@
         tag(quad(6, 9.5, low[k], s * 22.42, 8.75, z, face), ...info); // below the choir gallery
         tag(quad(6, 11, up[k], s * 22.42, 22.5, z, face), ...info); // above it
         tag(quad(4.6, 10.5, high[k % 2], s * 7.42, 37.6, z, face), ...HIGH_INFO);
-        pools.push({ x: s * 14.5, z, s, k });
       }
       // transept: lancets and a rose over the door, and a clerestory
       const rose = quad(11, 11, s > 0 ? GLASS.roseEast : GLASS.roseWest, s * 29.92, 31, 0, face);
@@ -885,30 +873,6 @@
         'Chapels of the apse',
         'Seven chapels open off the ambulatory. This is the oldest part of the church above ground: Gaudí finished these walls in 1894. The crypt, where he is buried, lies beneath your feet.'
       );
-    }
-
-    /* coloured light on the floor, and shafts from the west windows */
-    {
-      const glow = glowTexture();
-      const tints = { 1: [0x2f7fff, 0x2fd08a, 0x2f9fff], [-1]: [0xff8a1e, 0xff3d2a, 0xffb02a] };
-      for (const p of pools) {
-        const mat = new THREE.MeshBasicMaterial({
-          map: glow, color: tints[p.s][p.k % 3], transparent: true, opacity: 0.5,
-          blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
-        });
-        const m = quad(15, 8.5, mat, p.x, 0.03, p.z, 0, -Math.PI / 2);
-        m.renderOrder = 2;
-        if (p.s < 0) {
-          const shaft = new THREE.Mesh(new THREE.PlaneGeometry(22, 5), new THREE.MeshBasicMaterial({
-            map: glow, color: tints[-1][p.k % 3], transparent: true, opacity: 0.085,
-            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-          }));
-          shaft.position.set(-13, 9.5, p.z);
-          shaft.rotation.z = Math.atan2(18, 20) * -1;
-          shaft.renderOrder = 3;
-          scene.add(shaft);
-        }
-      }
     }
 
     /* columns */
@@ -1122,23 +1086,23 @@
       for (const s of [-1, 1]) obstacles.push({ x0: s > 0 ? 0.85 : -6.25, x1: s > 0 ? 6.25 : -0.85, z0: 19.1, z1: 19.5 + rows * 1.1 });
     }
 
-    /* light: neutral daylight on the stone, colour only near the glass that casts it */
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b2a6, 0.5));
+    /* light: soft daylight everywhere, a little colour near the glass. The sun itself comes further down. */
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b2a6, 0.15));
     const lamp = (hex, intensity, x, y, z, reach = 0) => {
       const l = new THREE.PointLight(hex, intensity, reach, 1.5);
       l.position.set(x, y, z);
       scene.add(l);
     };
     for (const z of [22, 37.5, 53]) {
-      lamp(0x3f8cff, 150, 19, 11, z, 34);
-      lamp(0xff8a2a, 170, -19, 11, z, 34);
+      lamp(0x3f8cff, 35, 19, 11, z, 34);
+      lamp(0xff8a2a, 40, -19, 11, z, 34);
     }
-    lamp(0x35c9a0, 130, 26, 20, 0, 36);
-    lamp(0xff6a2a, 150, -26, 20, 0, 36);
-    lamp(0xffe2a8, 220, 0, 40, -15); // the gold of the apse
-    lamp(0xfff6e6, 260, 0, 46, 0);
-    lamp(0xfff6e6, 230, 0, 36, 30);
-    lamp(0xfff6e6, 190, 0, 30, 52);
+    lamp(0x35c9a0, 30, 26, 20, 0, 36);
+    lamp(0xff6a2a, 35, -26, 20, 0, 36);
+    lamp(0xffe2a8, 100, 0, 40, -15); // the gold of the apse
+    lamp(0xfff6e6, 90, 0, 46, 0);
+    lamp(0xfff6e6, 80, 0, 36, 30);
+    lamp(0xfff6e6, 65, 0, 30, 52);
     // reflections of the glass in polished stone and metal
     {
       // fromScene looks out from the origin, so lower the church around it for a moment
@@ -1149,6 +1113,244 @@
       scene.position.set(0, 0, 0);
       scene.updateMatrixWorld(true);
       pmrem.dispose();
+    }
+
+    /* ---------- sunlight, shadow and light shafts ----------
+     *
+     * One sun, low in the east or the west. It is a spotlight set far away, so
+     * its rays are nearly parallel. What it carries is a picture of the glass as
+     * the sun sees it (black everywhere else), so light enters only through the
+     * windows and takes their colour. Columns, galleries and benches cast
+     * shadows into it. The same picture and the same shadow map are then
+     * sampled along every line of sight to draw the shafts in the air.
+     */
+    const SUN_REACH = 260;
+    const sun = new THREE.SpotLight(0xffffff, 26, 0, 0.31, 0, 0);
+    const shadowSize = renderer.capabilities.maxTextureSize >= 8192 ? 4096 : 2048;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
+    sun.shadow.camera.near = SUN_REACH - 90;
+    sun.shadow.camera.far = SUN_REACH + 90;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.05;
+    sun.shadow.autoUpdate = false; // nothing in here moves: one shadow map per sun position
+    sun.target.position.set(0, 22, 10);
+    scene.add(sun, sun.target);
+
+    // Daylight falling from the vaults: it gives everything a soft shadow of its
+    // own, under the benches, the galleries and the canopy, even out of the sun.
+    const sky = new THREE.DirectionalLight(0xfff3e0, 1.25);
+    sky.position.set(0, 100, 26);
+    sky.target.position.set(0, 0, 12);
+    sky.castShadow = true;
+    sky.shadow.mapSize.set(shadowSize, shadowSize);
+    Object.assign(sky.shadow.camera, { left: -36, right: 36, top: 54, bottom: -54, near: 10, far: 130 });
+    sky.shadow.camera.updateProjectionMatrix();
+    sky.shadow.bias = -0.0005;
+    sky.shadow.normalBias = 0.04;
+    sky.shadow.autoUpdate = false;
+    sky.shadow.needsUpdate = true;
+    scene.add(sky, sky.target);
+
+    // Who casts and who receives. The room itself (walls, vaults) casts only with
+    // the faces that look inward, so the sun passes the wall it enters through
+    // and stops at the one it lands on.
+    const glass = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const mat = o.material, type = o.geometry.type, par = o.geometry.parameters || {};
+      if (mat.isMeshBasicMaterial) {
+        if (mat.alphaTest > 0 && type === 'PlaneGeometry') glass.push(o);
+        return;
+      }
+      o.receiveShadow = true;
+      mat.envMapIntensity = 0.35; // reflections stay, but they must not fill in the shadows
+      if (type === 'PlaneGeometry' || type === 'RingGeometry' || type === 'CircleGeometry') {
+        if (mat.side === THREE.DoubleSide) {
+          o.castShadow = true;
+          mat.shadowSide = THREE.FrontSide;
+        }
+      } else if (type === 'CylinderGeometry' && par.openEnded && par.radiusTop > 7) {
+        o.castShadow = true; // the curved walls of the apse
+        mat.shadowSide = THREE.BackSide;
+      } else if (type !== 'LatheGeometry') {
+        o.castShadow = true;
+      }
+    });
+
+    // full-screen passes
+    const fsCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const fsScene = new THREE.Scene();
+    const fsMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    fsMesh.frustumCulled = false;
+    fsScene.add(fsMesh);
+    const FS_VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+    const fsMaterial = (fragmentShader, uniforms, extra) =>
+      new THREE.ShaderMaterial(Object.assign({ vertexShader: FS_VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false }, extra));
+    const pass = (material, target) => {
+      fsMesh.material = material;
+      renderer.setRenderTarget(target);
+      renderer.render(fsScene, fsCamera);
+    };
+
+    // the glass as the sun sees it, softened as sunlight is after thirty metres of air
+    const floatTarget = (w, h) => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
+    const cookieRaw = floatTarget(2048, 2048);
+    const cookie = floatTarget(1024, 1024);
+    const cookieScene = new THREE.Scene();
+    cookieScene.background = new THREE.Color(0x000000);
+    const cookieMats = new Map();
+    const cookieMat = (m) => {
+      if (!cookieMats.has(m)) {
+        const c = m.clone();
+        c.side = THREE.DoubleSide;
+        cookieMats.set(m, c);
+      }
+      return cookieMats.get(m);
+    };
+    const softenMat = fsMaterial(
+      `uniform sampler2D tMap; uniform vec2 texel; uniform float uLift, uSaturation; varying vec2 vUv;
+      void main() {
+        vec3 sum = vec3(0.0); float total = 0.0;
+        for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) {
+          float w = exp(-float(i * i + j * j) / 5.0);
+          sum += texture2D(tMap, vUv + vec2(float(i), float(j)) * texel * 1.25).rgb * w;
+          total += w;
+        }
+        // glass eats most of the light; lift what is left, and keep its colour strong
+        vec3 c = pow(sum / total, vec3(uLift));
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        gl_FragColor = vec4(max(mix(vec3(luma), c, uSaturation), 0.0), 1.0);
+      }`,
+      {
+        tMap: { value: cookieRaw.texture }, texel: { value: new THREE.Vector2(1 / 2048, 1 / 2048) },
+        uLift: { value: 0.9 }, uSaturation: { value: 1.9 },
+      }
+    );
+    sun.map = cookie.texture;
+
+    const sunDir = new V3(), travel = new V3(), facing = new V3();
+    let sunMode = '';
+    function setSun(mode) {
+      if (mode === sunMode) return;
+      sunMode = mode;
+      const morning = mode === 'morning';
+      sunDir.set(morning ? 1 : -1, 0.6, 0.3).normalize();
+      travel.copy(sunDir).negate();
+      sun.color.set(morning ? 0xfff6ea : 0xffe8cc);
+      sun.position.copy(sun.target.position).addScaledVector(sunDir, SUN_REACH);
+      sun.updateMatrixWorld();
+      sun.target.updateMatrixWorld();
+      sun.shadow.updateMatrices(sun);
+      // only the windows that face this sun let it in
+      cookieScene.clear();
+      for (const g of glass) {
+        facing.set(0, 0, 1).transformDirection(g.matrixWorld);
+        if (facing.dot(travel) < 0.12) continue;
+        const m = new THREE.Mesh(g.geometry, cookieMat(g.material));
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(g.matrixWorld);
+        m.matrixWorld.copy(g.matrixWorld);
+        cookieScene.add(m);
+      }
+      renderer.setRenderTarget(cookieRaw);
+      renderer.render(cookieScene, sun.shadow.camera);
+      pass(softenMat, cookie);
+      renderer.setRenderTarget(null);
+      sun.shadow.needsUpdate = true;
+    }
+
+    // light shafts: march each line of sight through the sun's beam
+    const depthTarget = new THREE.WebGLRenderTarget(2, 2, { depthTexture: new THREE.DepthTexture(2, 2) });
+    depthTarget.texture.minFilter = depthTarget.texture.magFilter = THREE.NearestFilter;
+    const shaftTarget = floatTarget(2, 2);
+    const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+    const marchMat = fsMaterial(
+      `#include <packing>
+      uniform sampler2D tDepth, tCookie, tShadow;
+      uniform mat4 uProjInv, uCamWorld, uSunMatrix;
+      uniform vec3 uCamPos, uTravel, uColor;
+      uniform float uDensity, uTime;
+      varying vec2 vUv;
+      const int STEPS = 36;
+      float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+      void main() {
+        float depth = texture2D(tDepth, vUv).x;
+        vec4 view = uProjInv * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec3 world = (uCamWorld * vec4(view.xyz / view.w, 1.0)).xyz;
+        vec3 ray = world - uCamPos;
+        float len = length(ray);
+        vec3 dir = ray / len;
+        len = min(len, 120.0);
+        float stepLen = len / float(STEPS);
+        float t = stepLen * ign(gl_FragCoord.xy + uTime);
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < STEPS; i++) {
+          vec4 sc = uSunMatrix * vec4(uCamPos + dir * t, 1.0);
+          vec3 s = sc.xyz / sc.w;
+          if (s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z > 0.0 && s.z < 1.0) {
+            vec3 c = textureLod(tCookie, s.xy, 0.0).rgb;
+            if (c.r + c.g + c.b > 0.003) sum += c * step(s.z - 0.0006, unpackRGBAToDepth(textureLod(tShadow, s.xy, 0.0)));
+          }
+          t += stepLen;
+        }
+        // dust scatters forward: shafts are brightest when you look towards the sun
+        float g = 0.5, cosT = dot(uTravel, -dir);
+        float phase = pow(1.0 + g * g, 1.5) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5);
+        gl_FragColor = vec4(sum * stepLen * uDensity * min(phase, 3.0) * uColor, 1.0);
+      }`,
+      {
+        tDepth: { value: depthTarget.depthTexture }, tCookie: { value: cookie.texture }, tShadow: { value: null },
+        uProjInv: { value: camera.projectionMatrixInverse }, uCamWorld: { value: camera.matrixWorld },
+        uSunMatrix: { value: sun.shadow.matrix }, uCamPos: { value: camera.position }, uTravel: { value: travel },
+        uColor: { value: sun.color }, uDensity: { value: 0.022 }, uTime: { value: 0 },
+      }
+    );
+    // laid over the finished picture as light: it can brighten, never darken
+    const overlayMat = fsMaterial(
+      `uniform sampler2D tShafts; uniform vec2 texel; varying vec2 vUv;
+      void main() {
+        vec3 sum = vec3(0.0);
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
+          sum += texture2D(tShafts, vUv + vec2(float(i), float(j)) * texel * 1.2).rgb * (i == 0 && j == 0 ? 4.0 : (i == 0 || j == 0 ? 2.0 : 1.0));
+        vec3 c = 1.0 - exp(-sum / 16.0);
+        gl_FragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+      }`,
+      { tShafts: { value: shaftTarget.texture }, texel: { value: new THREE.Vector2(0.5, 0.5) } },
+      { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor }
+    );
+
+    const light = { shafts: true, sun, march: marchMat.uniforms, soften: softenMat.uniforms };
+    const bufferSize = new THREE.Vector2();
+    function render(time) {
+      if (!sunMode) setSun('afternoon');
+      if (!light.shafts || !sun.shadow.map) {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera); // this also draws the shadow map the first time round
+        return;
+      }
+      renderer.getDrawingBufferSize(bufferSize);
+      const w = Math.max(2, Math.floor(bufferSize.x / 2)), h = Math.max(2, Math.floor(bufferSize.y / 2));
+      if (depthTarget.width !== w || depthTarget.height !== h) {
+        depthTarget.setSize(w, h);
+        shaftTarget.setSize(w, h);
+        overlayMat.uniforms.texel.value.set(1 / w, 1 / h);
+      }
+      // 1. how far each line of sight runs before it meets stone
+      scene.overrideMaterial = depthOnly;
+      renderer.setRenderTarget(depthTarget);
+      renderer.render(scene, camera);
+      scene.overrideMaterial = null;
+      // 2. the light gathered along it
+      marchMat.uniforms.tShadow.value = sun.shadow.map.texture;
+      pass(marchMat, shaftTarget);
+      // 3. the church itself, then the shafts over it
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      renderer.autoClear = false;
+      pass(overlayMat, null);
+      renderer.autoClear = true;
     }
 
     /* ---------- walking ---------- */
@@ -1275,7 +1477,10 @@
     window.addEventListener('blur', () => keys.clear());
 
     return {
-      scene, camera, me, stick, update, zone, lookingAt, exposure: 0.74,
+      scene, camera, me, stick, update, zone, lookingAt, render, setSun, light, exposure: 0.85,
+      get sun() {
+        return sunMode;
+      },
       get locked() {
         return document.pointerLockElement === canvas;
       },

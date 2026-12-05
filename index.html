@@ -173,6 +173,9 @@
     background: rgba(252, 249, 242, 0.92); color: var(--ink); font-weight: 600; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
   }
   #walk-exit:hover { background: #fff; }
+  #walk-light { position: fixed; top: 68px; right: 20px; background: rgba(252, 249, 242, 0.92); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
+  #walk-light button[aria-pressed="true"] { background: var(--ink); color: #fbf7ee; }
+  #walk-light i { width: 1px; height: 18px; margin: 0 3px; background: var(--line); }
   #reticle {
     position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
     background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45); pointer-events: none;
@@ -220,6 +223,7 @@
     #timeline { flex-wrap: wrap; gap: 10px 12px; }
     #walk-hud { top: 12px; left: 14px; }
     #walk-exit { top: 12px; right: 12px; }
+    #walk-light { top: 58px; right: 12px; }
     #track { order: -1; flex-basis: 100%; }
     #hint { display: none; }
     #bottom { left: 10px; right: 10px; bottom: 10px; }
@@ -294,10 +298,17 @@
     <div id="walk-zone" aria-live="polite">Central nave</div>
   </div>
   <button id="walk-exit" type="button">Back to the timeline</button>
+  <div id="walk-light" class="seg" role="group" aria-label="Sunlight">
+    <span class="seg-label">Sun</span>
+    <button type="button" data-sun="morning" aria-pressed="false" title="Low sun in the east, through the blue and green glass (key 1)">Morning</button>
+    <button type="button" data-sun="afternoon" aria-pressed="true" title="Low sun in the west, through the orange and red glass (key 2)">Afternoon</button>
+    <i></i>
+    <button id="walk-shafts" type="button" aria-pressed="true" title="Show the sunlight in the air (key L)">Light shafts</button>
+  </div>
   <div id="reticle"></div>
   <div id="walk-prompt">Click to look around</div>
   <div id="walk-info" class="panel" hidden><b></b><p></p></div>
-  <div id="walk-help">W A S D or arrow keys to walk · Shift to hurry<br>Mouse to look · scroll to zoom · Esc to free the mouse</div>
+  <div id="walk-help">W A S D or arrow keys to walk · Shift to hurry<br>Mouse to look · scroll to zoom · Esc to free the mouse<br>1 morning sun · 2 afternoon sun · L light shafts</div>
   <div id="stick" aria-hidden="true"><i></i></div>
 </div>
 <div id="loading">Opening the doors…</div>

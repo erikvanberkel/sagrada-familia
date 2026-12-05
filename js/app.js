@@ -1159,6 +1159,9 @@
   window.addEventListener('keydown', (e) => {
     if (walking) {
       if (e.code === 'Escape') exitWalk();
+      else if (e.code === 'Digit1') setSun('morning');
+      else if (e.code === 'Digit2') setSun('afternoon');
+      else if (e.code === 'KeyL') setShafts(!interior.light.shafts);
       return;
     }
     if (e.target.closest && e.target.closest('button, input')) {
@@ -1238,6 +1241,18 @@
     renderer.toneMappingExposure = 1.05;
     document.body.classList.remove('is-walking');
   }
+  function setSun(mode) {
+    if (!interior) return;
+    interior.setSun(mode);
+    document.querySelectorAll('#walk-light [data-sun]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sun === mode)));
+  }
+  function setShafts(on) {
+    if (!interior) return;
+    interior.light.shafts = on;
+    $('walk-shafts').setAttribute('aria-pressed', String(on));
+  }
+  document.querySelectorAll('#walk-light [data-sun]').forEach((b) => b.addEventListener('click', () => setSun(b.dataset.sun)));
+  $('walk-shafts').addEventListener('click', () => setShafts(!interior.light.shafts));
   $('walk').addEventListener('click', enterWalk);
   $('walk-exit').addEventListener('click', exitWalk);
   {
@@ -1280,7 +1295,7 @@
       }
       walkUI.prompt.hidden = interior.locked;
     }
-    renderer.render(interior.scene, interior.camera);
+    interior.render(now);
   }
 
   /* ---------- main loop ---------- */
@@ -1343,6 +1358,6 @@
     state.playing = true;
     state.holdUntil = performance.now() + 900;
   }
-  SF.debug = { state, cam, parts, setYear, renderer, enterWalk, exitWalk, get interior() { return interior; } };
+  SF.debug = { state, cam, parts, setYear, renderer, enterWalk, exitWalk, setSun, setShafts, get interior() { return interior; } };
   requestAnimationFrame(frame);
 })();
