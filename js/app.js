@@ -51,6 +51,29 @@
     scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
     scene.background = horizon;
   }
+  // the sky as glazed surfaces see it: mosaic, glass and gilding reflect this
+  let skyEnv;
+  {
+    const geo = new THREE.SphereGeometry(40, 32, 16);
+    const c = new THREE.Color(), cols = [];
+    const horizon = new THREE.Color(0xe8eef0), zenith = new THREE.Color(0x4f93d8), ground = new THREE.Color(0x8f897c);
+    const sunDir = new V3(260, 330, 190).normalize(), v = new V3();
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).normalize();
+      if (v.y < 0) c.copy(ground);
+      else c.copy(horizon).lerp(zenith, Math.pow(v.y, 0.42));
+      const glow = Math.pow(Math.max(0, v.dot(sunDir)), 24); // a soft sun
+      cols.push(c.r + glow * 2.2, c.g + glow * 2.0, c.b + glow * 1.6);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    const sky = new THREE.Scene();
+    sky.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    skyEnv = pmrem.fromScene(sky, 0.02).texture;
+    pmrem.dispose();
+    geo.dispose();
+  }
 
   const camera = new THREE.PerspectiveCamera(38, 1, 2, 12000);
 
@@ -307,7 +330,9 @@
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          '#include <common>' + varyings + 'float sfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n'
+          '#include <common>' + varyings + 'float sfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' +
+            'float sfNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);' +
+            ' return mix(mix(sfHash(i), sfHash(i + vec2(1.0, 0.0)), f.x), mix(sfHash(i + vec2(0.0, 1.0)), sfHash(i + vec2(1.0, 1.0)), f.x), f.y); }\n'
         )
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + fragmentBody);
     };
@@ -325,6 +350,12 @@
     float nearFade = 1.0 - smoothstep(70.0, 260.0, dist);
     float farFade = 1.0 - smoothstep(250.0, 800.0, dist);
     diffuseColor.rgb *= 1.0 + isWall * (tone * 0.17 * farFade - joint * 0.2 * nearFade);
+    // weathering: rain streaks down the walls, uneven patches, and soot near the street
+    float along = vWPos.x + vWPos.z * 0.97;
+    float streak = sfNoise(vec2(along * 0.45, vWPos.y * 0.035)) * 0.6 + sfNoise(vec2(along * 1.7, vWPos.y * 0.09)) * 0.4;
+    float patchy = sfNoise(vWPos.xz * 0.07 + vWPos.y * 0.05);
+    float weather = smoothstep(0.45, 0.85, streak) * 0.15 + (patchy - 0.5) * 0.12 + 0.1 * (1.0 - smoothstep(0.0, 9.0, vWPos.y));
+    diffuseColor.rgb *= 1.0 - isWall * weather * (1.0 - smoothstep(500.0, 1200.0, dist));
   }`;
   // Rows of windows and ground-floor shopfronts on the city's buildings.
   const WINDOWS = `{
@@ -351,11 +382,16 @@
       roughness: def.rough === undefined ? 0.92 : def.rough,
       emissive: def.emissive || 0x000000,
       emissiveIntensity: def.emissiveIntensity === undefined ? 0.45 : def.emissiveIntensity,
-      flatShading: true,
       side: THREE.DoubleSide,
       clippingPlanes: [plane],
       clipShadows: true,
     });
+    if (def.rough !== undefined && def.rough <= 0.45) {
+      // glazed mosaic, glass and gilding catch the sky
+      m.envMap = skyEnv;
+      m.envMapIntensity = /^glass/.test(key) ? 0.7 : 0.45;
+      if (/^mosaic|^cross$/.test(key)) m.metalness = 0.2;
+    }
     if (planned) m.color.lerp(PLANNED_TINT, 0.55);
     if (/^stone|^brick/.test(key)) addSurfaceDetail(m, MASONRY);
     return m;
@@ -850,6 +886,7 @@
     let pinch = 0;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
+      if (walking) return;
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey });
       setAuto(false);
@@ -888,6 +925,7 @@
     canvas.addEventListener(
       'wheel',
       (e) => {
+        if (walking) return;
         e.preventDefault();
         setAuto(false);
         cam.radius = clamp(cam.radius * Math.exp(e.deltaY * 0.001), 30, 900);
@@ -921,7 +959,7 @@
     tipEl.hidden = true;
   }
   canvas.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse' || e.buttons) return hideTip();
+    if (walking || e.pointerType !== 'mouse' || e.buttons) return hideTip();
     hover.x = e.clientX;
     hover.y = e.clientY;
     hover.dirty = hover.inside = true;
@@ -1119,6 +1157,10 @@
   );
   $('auto').addEventListener('click', () => setAuto(!cam.auto));
   window.addEventListener('keydown', (e) => {
+    if (walking) {
+      if (e.code === 'Escape') exitWalk();
+      return;
+    }
     if (e.target.closest && e.target.closest('button, input')) {
       if (e.code === 'Space' && e.target === ui.slider) e.preventDefault();
       else return;
@@ -1158,6 +1200,89 @@
     state.year = to;
   }
 
+  /* ---------- walking inside, as the church stands today ---------- */
+
+  let interior = null; // built the first time it is needed
+  let walking = false;
+  const walkUI = { zone: $('walk-zone'), info: $('walk-info'), prompt: $('walk-prompt'), loading: $('loading'), last: 0 };
+  function sizeInterior() {
+    if (!interior) return;
+    interior.camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    interior.camera.updateProjectionMatrix();
+  }
+  function enterWalk() {
+    if (walking || walkUI.loading.classList.contains('show')) return;
+    state.playing = false;
+    setYear(SF.TODAY);
+    hideTip();
+    const open = () => {
+      if (!interior) interior = SF.createInterior(renderer, canvas);
+      walkUI.loading.classList.remove('show');
+      interior.enter();
+      renderer.toneMappingExposure = interior.exposure;
+      sizeInterior();
+      walking = true;
+      walkUI.last = 0;
+      document.body.classList.add('is-walking');
+      $('walk-exit').blur();
+    };
+    if (interior) return open();
+    // drawing the glass and stone takes a moment: show a note first
+    walkUI.loading.classList.add('show');
+    setTimeout(open, 60);
+  }
+  function exitWalk() {
+    if (!walking) return;
+    walking = false;
+    interior.exit();
+    renderer.toneMappingExposure = 1.05;
+    document.body.classList.remove('is-walking');
+  }
+  $('walk').addEventListener('click', enterWalk);
+  $('walk-exit').addEventListener('click', exitWalk);
+  {
+    // thumb stick for touch screens
+    const el = $('stick'), knob = el.firstElementChild;
+    let id = null;
+    const set = (e) => {
+      const r = el.getBoundingClientRect();
+      let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+      const len = Math.hypot(x, y);
+      if (len > 1) { x /= len; y /= len; }
+      if (interior) { interior.stick.x = x; interior.stick.y = y; }
+      knob.style.transform = `translate(${x * 33}px, ${y * 33}px)`;
+    };
+    const release = () => {
+      id = null;
+      if (interior) interior.stick.x = interior.stick.y = 0;
+      knob.style.transform = '';
+    };
+    el.addEventListener('pointerdown', (e) => {
+      id = e.pointerId;
+      el.setPointerCapture(id);
+      set(e);
+    });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === id) set(e); });
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+  }
+  function walkFrame(dt, now) {
+    interior.update(dt);
+    if (now - walkUI.last > 140) {
+      walkUI.last = now;
+      const zone = interior.zone();
+      if (walkUI.zone.textContent !== zone) walkUI.zone.textContent = zone;
+      const info = interior.lookingAt();
+      walkUI.info.hidden = !info;
+      if (info && walkUI.info.firstElementChild.textContent !== info.title) {
+        walkUI.info.firstElementChild.textContent = info.title;
+        walkUI.info.lastElementChild.textContent = info.text;
+      }
+      walkUI.prompt.hidden = interior.locked;
+    }
+    renderer.render(interior.scene, interior.camera);
+  }
+
   /* ---------- main loop ---------- */
 
   function resize() {
@@ -1167,6 +1292,7 @@
       camera.aspect = w / h;
       camera.fov = w < h ? 52 : 38;
       camera.updateProjectionMatrix();
+      sizeInterior();
     }
   }
 
@@ -1177,6 +1303,11 @@
     last = now;
     clock += dt;
     resize();
+    if (walking) {
+      walkFrame(dt, now);
+      requestAnimationFrame(frame);
+      return;
+    }
     advance(dt, now);
     const highest = updateParts(state.year);
     updateCity(state.year);
@@ -1192,8 +1323,12 @@
     requestAnimationFrame(frame);
   }
 
-  // Deep link: index.html#1926 opens paused on that year.
+  // Deep link: index.html#1926 opens paused on that year, index.html#inside opens the walk.
   function openAtHash() {
+    if (location.hash === '#inside') {
+      enterWalk();
+      return true;
+    }
     const y = parseFloat(location.hash.slice(1));
     if (!(y >= SF.START && y <= SF.END)) return false;
     state.playing = false;
@@ -1208,6 +1343,6 @@
     state.playing = true;
     state.holdUntil = performance.now() + 900;
   }
-  SF.debug = { state, cam, parts, setYear, renderer };
+  SF.debug = { state, cam, parts, setYear, renderer, enterWalk, exitWalk, get interior() { return interior; } };
   requestAnimationFrame(frame);
 })();

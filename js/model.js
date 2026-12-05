@@ -126,6 +126,10 @@
     }
     add(geo, key, m) {
       const g = geo.index ? geo.toNonIndexed() : geo;
+      // shapes with only a few sides are meant to be faceted; the rest shade smoothly
+      const p = geo.parameters || {};
+      const sides = p.radialSegments !== undefined ? p.radialSegments : p.widthSegments !== undefined ? p.widthSegments : p.segments;
+      if (sides !== undefined && sides < 8) g.computeVertexNormals();
       const mm = this.base.clone();
       if (m) mm.multiply(m);
       g.applyMatrix4(mm);
