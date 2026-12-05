@@ -45,8 +45,16 @@
       text: 'With the apse walls and their pinnacles standing, Gaudí starts the east façade. He builds one whole façade first, so that later generations will see what the church is meant to be and keep going.',
     },
     {
+      year: 1899.9, date: '1899', title: 'The Portal of the Rosary',
+      text: 'In the cloister beside the Nativity façade, Gaudí finishes one doorway in full detail, roses carved into every surface. It is a sample of the richness he wants for the whole church.',
+    },
+    {
       year: 1909.6, date: '1909', title: 'A school for the workers’ children',
       text: 'Gaudí builds a small school with an undulating brick roof on the corner of the site, for the children of the builders and the neighbourhood.',
+    },
+    {
+      year: 1911.5, date: '1911', title: 'A façade drawn in a sickbed',
+      text: 'Recovering from brucellosis in the Pyrenees, Gaudí sketches the Passion façade: bare, hard and bone-like, the deliberate opposite of the Nativity. It will not be started for 43 years.',
     },
     {
       year: 1914.0, date: '1914', title: 'Nothing but the church',
@@ -77,8 +85,16 @@
       text: 'Foundations are laid for the west façade, following a drawing Gaudí made in 1911. Tower cranes replace timber scaffolding.',
     },
     {
+      year: 1961.5, date: '1961', title: 'A museum under the church',
+      text: 'A museum opens on site, showing the reassembled plaster models. Visitors, and what they pay, slowly become the main source of money for the work.',
+    },
+    {
       year: 1976.9, date: '1976', title: 'Eight towers',
       text: 'The four bell towers of the Passion façade are completed, reaching up to 112 m. The two façades face each other across an empty space where the nave should be.',
+    },
+    {
+      year: 1982.85, date: '7 November 1982', title: 'A papal visit',
+      text: 'Pope John Paul II visits the unfinished church. Behind the two façades there is still no nave, only foundations.',
     },
     {
       year: 1986.0, date: '1986', title: 'The nave rises', hold: true,
@@ -99,6 +115,10 @@
     {
       year: 2016.0, date: '2016', title: 'Six towers at once',
       text: 'Work starts on the central towers. Their panels of stone, tensioned with steel, are assembled off site and lifted into place by crane.',
+    },
+    {
+      year: 2019.43, date: '7 June 2019', title: 'A building permit, at last',
+      text: 'Barcelona grants the Sagrada Família a construction licence, 137 years after work began. The original 1885 application to a since-absorbed village council had never been answered.',
     },
     {
       year: 2020.2, date: 'March 2020', title: 'Pandemic', hold: true,
@@ -134,9 +154,10 @@
 
   SF.schedule = [
     { id: 'crypt', label: 'Crypt', keys: [[1882.21, 0], [1889, 1]] },
-    { id: 'workshop', label: 'Gaudí’s workshop', minor: true, keys: [[1886, 0], [1887, 1]] },
+    { id: 'workshop', label: 'Gaudí’s workshop', minor: true, approx: true, keys: [[1886, 0], [1887, 1]] },
     { id: 'apse', label: 'Apse walls and chapels', keys: [[1889.3, 0], [1894, 1]] },
     { id: 'natFacade', label: 'Nativity façade', keys: [[1894, 0], [1905, 0.62], [1915, 1]] },
+    { id: 'cloisterNat', label: 'Cloister beside the Nativity façade', minor: true, approx: true, keys: [[1895, 0], [1900, 1]] },
     { id: 'natT1', label: 'Nativity tower · St Barnabas', keys: [[1898, 0], [1915, 0.45], [1925.92, 1]] },
     { id: 'natT2', label: 'Nativity tower · St Simon', keys: [[1898, 0], [1915, 0.42], [1926.4, 0.8], [1929.6, 1]] },
     { id: 'natT3', label: 'Nativity tower · St Jude Thaddeus', keys: [[1898, 0], [1915, 0.42], [1926.4, 0.78], [1929.8, 1]] },
@@ -148,11 +169,13 @@
     { id: 'passT3', label: 'Passion tower · St Thomas', keys: [[1958, 0], [1976.8, 1]] },
     { id: 'passT4', label: 'Passion tower · St Philip', keys: [[1958, 0], [1976.9, 1]] },
     { id: 'naveAisles', label: 'Nave: foundations, columns, side walls', keys: [[1978, 0], [1986, 0.18], [1995, 1]] },
+    { id: 'cloisterNave', label: 'Cloister along the nave', minor: true, approx: true, keys: [[1988, 0], [1998, 1]] },
     { id: 'passPorch', label: 'Passion façade porch and sculptures', keys: [[1986, 0], [2005, 1]] },
     { id: 'naveVault', label: 'Central nave vaults and roof', keys: [[1993, 0], [2000.9, 1]] },
     { id: 'transept', label: 'Transepts and crossing', keys: [[1995, 0], [2010.6, 1]] },
     { id: 'apseUpper', label: 'Apse vault', keys: [[2002, 0], [2010.6, 1]] },
     { id: 'gloryBase', label: 'Glory façade · lower levels', keys: [[2002, 0], [2020.2, 0.7], [2020.85, 0.7], [2026.5, 1]] },
+    { id: 'cloisterPas', label: 'Cloister beside the Passion façade', minor: true, approx: true, keys: [[2003, 0], [2010, 1]] },
     { id: 'sacristy', label: 'West sacristy', keys: [[2012, 0], [2016, 1]] },
     { id: 'passPediment', label: 'Passion façade pediment', keys: [[2013, 0], [2018.5, 1]] },
     { id: 'mary', label: 'Tower of the Virgin Mary', keys: [[2014.5, 0], ...pause(0.72), [2021.94, 1]] },

@@ -95,16 +95,86 @@
   }
   const plotGeo = new THREE.ShapeGeometry(chamferShape(BLOCK, CHAMFER));
   plotGeo.rotateX(-Math.PI / 2);
-  const blockShape = chamferShape(BLOCK, CHAMFER);
-  blockShape.holes.push(chamferShape(BLOCK - 46, CHAMFER * 0.55));
-  const blockGeo = new THREE.ExtrudeGeometry(blockShape, { depth: 1, bevelEnabled: false });
-  blockGeo.rotateX(-Math.PI / 2);
-
   const rng = mulberry32(1882);
-  const blockTints = [0xd2ccc3, 0xc8c2b8, 0xd9d4cc, 0xc4bdb2, 0xcfc9c0, 0xd6cfc2];
-  const roofMats = [0xb98a72, 0xae8068, 0xc0957c].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  const _m4 = new THREE.Matrix4();
+
+  // geometry helpers for things coloured per vertex
+  function tinted(geo, hex) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const c = new THREE.Color(hex);
+    const col = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < col.length; i += 3) col.set([c.r, c.g, c.b], i);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  }
+  function mergeTinted(list) {
+    const pos = [], nor = [], col = [];
+    for (const g of list) {
+      pos.push(...g.attributes.position.array);
+      nor.push(...g.attributes.normal.array);
+      col.push(...g.attributes.color.array);
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return out;
+  }
+
+  // An Eixample block: a ring of separate buildings around a courtyard.
+  const WALLS = [0xd8d0c2, 0xcdc4b4, 0xe2dacb, 0xc9bfae, 0xd9c9b0, 0xcfc8be, 0xe0cdb6, 0xc7b8a2];
+  const ROOFS = [0xb98a72, 0xae8068, 0xc0957c, 0xa39d94, 0xb8b0a4, 0x9c7a66];
+  function makeBlockGeometry(r) {
+    const pos = [], nor = [], col = [];
+    const wall = new THREE.Color(), roof = new THREE.Color();
+    const pick = (list) => list[Math.floor(r() * list.length)];
+    const addBox = (w, h, d, x, z, ry) => {
+      const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      g.applyMatrix4(new THREE.Matrix4().makeRotationY(ry).setPosition(x, h / 2, z));
+      wall.set(pick(WALLS)).offsetHSL(0, 0, (r() - 0.5) * 0.05);
+      roof.set(pick(ROOFS));
+      const P = g.attributes.position.array, N = g.attributes.normal.array;
+      for (let i = 0; i < P.length; i += 3) {
+        pos.push(P[i], P[i + 1], P[i + 2]);
+        nor.push(N[i], N[i + 1], N[i + 2]);
+        const c = N[i + 1] > 0.5 ? roof : wall;
+        col.push(c.r, c.g, c.b);
+      }
+      g.dispose();
+    };
+    const half = BLOCK / 2, D = 20, edge = BLOCK - 2 * CHAMFER;
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a);
+      const place = (w, h, d, lx, lz) => addBox(w, h, d, lx * ca + lz * sa, -lx * sa + lz * ca, a);
+      let u = -edge / 2;
+      while (u < edge / 2 - 0.5) {
+        let w = 9 + r() * 9;
+        if (u + w > edge / 2 - 7) w = edge / 2 - u;
+        const h = 13 + r() * 10 + (r() < 0.12 ? 7 : 0);
+        place(w, h, D, u + w / 2, half - D / 2);
+        if (r() < 0.6) place(3, h + 2.6, 3.6, u + w / 2 + (r() - 0.5) * (w - 4), half - D / 2 - 2 - r() * 4); // stair hut
+        u += w;
+      }
+      const ac = a + Math.PI / 4;
+      const dist = (half - CHAMFER / 2) * Math.SQRT2 - D / 2;
+      addBox(CHAMFER * Math.SQRT2 + 2, 15 + r() * 9, D, Math.sin(ac) * dist, Math.cos(ac) * dist, ac);
+    }
+    if (r() < 0.7) {
+      const w = BLOCK - 2 * D - 8 - r() * 14;
+      addBox(w, 3.5 + r() * 3, w, 0, 0, 0); // low workshops filling the courtyard
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return g;
+  }
+  const blockGeos = Array.from({ length: 10 }, () => makeBlockGeometry(rng));
+  const blockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+
   const cityBlocks = [];
   const parks = [];
+  const lots = []; // every plot near the church, for the street trees
   for (let i = -4; i <= 4; i++) {
     for (let j = -4; j <= 4; j++) {
       const plotMat = new THREE.MeshStandardMaterial({ color: FIELD.clone(), roughness: 1 });
@@ -112,42 +182,54 @@
       plot.position.set(i * PITCH, 0.06, j * PITCH);
       plot.receiveShadow = true;
       scene.add(plot);
-      if (i === 0 && j === 0) {
-        plotMat.color.set(0xbfb196); // the building site itself
-        continue;
-      }
-      if (j === 0 && Math.abs(i) === 1) {
-        // Plaça de Gaudí (east) and Plaça de la Sagrada Família (west)
-        parks.push({ x: i * PITCH, z: 0, plotMat, year: i > 0 ? 1981 : 1928, pond: i > 0 });
-        continue;
-      }
       const ring = Math.max(Math.abs(i), Math.abs(j));
+      if (ring === 0) {
+        plotMat.color.set(0xbfb196); // the building site itself
+        lots.push({ x: 0, z: 0, year: 1922 });
+        continue;
+      }
+      if (j === 0 && ring === 1) {
+        // Plaça de Gaudí (east) and Plaça de la Sagrada Família (west)
+        const park = { x: i * PITCH, z: 0, plotMat, year: i > 0 ? 1981 : 1928, pond: i > 0 };
+        parks.push(park);
+        lots.push({ x: park.x, z: 0, year: park.year - 6 });
+        continue;
+      }
       const year = 1898 + rng() * 52 + (ring === 1 ? 14 : 0);
-      // ExtrudeGeometry groups: 0 = caps (the roof), 1 = walls
-      const mesh = new THREE.Mesh(blockGeo, [
-        roofMats[Math.floor(rng() * roofMats.length)],
-        new THREE.MeshStandardMaterial({ color: blockTints[Math.floor(rng() * blockTints.length)], roughness: 0.95 }),
-      ]);
+      const mesh = new THREE.Mesh(blockGeos[Math.floor(rng() * blockGeos.length)], blockMat);
       mesh.position.set(i * PITCH, 0, j * PITCH);
+      mesh.rotation.y = (Math.floor(rng() * 4) * Math.PI) / 2;
       mesh.castShadow = ring <= 2;
       mesh.receiveShadow = true;
       scene.add(mesh);
-      cityBlocks.push({ mesh, plotMat, year, height: 15 + rng() * 9 });
+      cityBlocks.push({ mesh, plotMat, year });
+      if (ring <= 2) lots.push({ x: i * PITCH, z: j * PITCH, year: year + 6 });
     }
   }
 
-  // park trees and the pond of Plaça de Gaudí
-  const TREES_PER_PARK = 46;
-  const treeGeo = new THREE.ConeGeometry(3.4, 10, 6);
-  treeGeo.translate(0, 6.5, 0);
-  const trees = new THREE.InstancedMesh(
-    treeGeo,
-    new THREE.MeshStandardMaterial({ color: 0x4f7f45, roughness: 1, flatShading: true }),
-    TREES_PER_PARK * parks.length
-  );
-  trees.castShadow = true;
-  scene.add(trees);
-  const treeSpots = [];
+  // Trees: instanced, each growing in from its own planting year.
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+  function makeForest(geo, spots) {
+    const mesh = new THREE.InstancedMesh(geo, treeMat, spots.length);
+    mesh.castShadow = true;
+    scene.add(mesh);
+    let last = -99;
+    return (year) => {
+      if (Math.abs(year - last) < 0.2) return;
+      last = year;
+      spots.forEach((t, i) => {
+        const s = t.s * smooth(clamp((year - t.year) / 10, 0, 1));
+        _m4.makeScale(s, s, s).setPosition(t.x, 0, t.z);
+        mesh.setMatrixAt(i, _m4);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+  }
+  const trunk = (h) => tinted(new THREE.CylinderGeometry(0.35, 0.5, h, 5).translate(0, h / 2, 0), 0x6d5a45);
+  const pineGeo = mergeTinted([trunk(3), tinted(new THREE.ConeGeometry(3.4, 10, 6).translate(0, 7.5, 0), 0x4f7f45)]);
+  const planeTreeGeo = mergeTinted([trunk(4.5), tinted(new THREE.IcosahedronGeometry(3.1, 0).translate(0, 6.6, 0), 0x6f9a52)]);
+
+  const parkSpots = [];
   parks.forEach((p) => {
     if (p.pond) {
       const pond = new THREE.Mesh(
@@ -161,33 +243,36 @@
       p.pondMesh = pond;
     }
     let placed = 0;
-    while (placed < TREES_PER_PARK) {
+    while (placed < 46) {
       const x = (rng() - 0.5) * (BLOCK - 22);
       const z = (rng() - 0.5) * (BLOCK - 22);
       if (p.pond && Math.hypot((x + 8) / 25, z / 36) < 1) continue;
-      treeSpots.push({ park: p, x: p.x + x, z: p.z + z, s: 0.7 + rng() * 0.6, delay: rng() * 6 });
+      parkSpots.push({ x: p.x + x, z: p.z + z, s: 0.7 + rng() * 0.6, year: p.year + rng() * 6 });
       placed++;
     }
   });
-  let lastTreeYear = -1;
-  const _m4 = new THREE.Matrix4();
-  function updateTrees(year) {
-    if (Math.abs(year - lastTreeYear) < 0.2) return;
-    lastTreeYear = year;
-    treeSpots.forEach((t, i) => {
-      const s = t.s * smooth(clamp((year - t.park.year - t.delay) / 10, 0, 1));
-      _m4.makeScale(s, s, s).setPosition(t.x, 0, t.z);
-      trees.setMatrixAt(i, _m4);
-    });
-    trees.instanceMatrix.needsUpdate = true;
+  const streetSpots = [];
+  for (const lot of lots) {
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a);
+      for (let k = -2; k <= 2; k++) {
+        const lx = k * 17, lz = BLOCK / 2 + 4.5;
+        streetSpots.push({
+          x: lot.x + lx * ca + lz * sa, z: lot.z - lx * sa + lz * ca,
+          s: 0.75 + rng() * 0.4, year: lot.year + rng() * 8,
+        });
+      }
+    }
   }
+  const updateParkTrees = makeForest(pineGeo, parkSpots);
+  const updateStreetTrees = makeForest(planeTreeGeo, streetSpots);
 
   function updateCity(year) {
     groundMat.color.copy(FIELD).lerp(STREET, smooth(clamp((year - 1895) / 70, 0, 1)));
     for (const b of cityBlocks) {
       const t = smooth(clamp((year - b.year) / 7, 0, 1));
       b.mesh.visible = t > 0;
-      b.mesh.scale.y = Math.max(0.001, t * b.height);
+      b.mesh.scale.y = Math.max(0.001, t);
       b.plotMat.color.copy(FIELD).lerp(PAVING, clamp((year - b.year + 3) / 4, 0, 1));
     }
     for (const p of parks) {
@@ -195,7 +280,8 @@
       p.plotMat.color.copy(FIELD).lerp(PARK, t);
       if (p.pondMesh) p.pondMesh.visible = year >= p.year;
     }
-    updateTrees(year);
+    updateParkTrees(year);
+    updateStreetTrees(year);
   }
 
   /* ---------- the basilica ---------- */
@@ -352,17 +438,46 @@
 
   /* ---------- cranes ---------- */
 
+  // lattice steelwork: a see-through texture rather than modelled struts
+  const latticeTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.strokeStyle = '#e8b21e';
+    g.lineWidth = 9;
+    g.strokeRect(4.5, 4.5, 55, 55);
+    g.beginPath();
+    g.moveTo(4, 4);
+    g.lineTo(60, 60);
+    g.moveTo(60, 4);
+    g.lineTo(4, 60);
+    g.stroke();
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  function latticeMat(rx, ry) {
+    const t = latticeTex.clone();
+    t.repeat.set(rx, ry);
+    t.needsUpdate = true;
+    return new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.6 });
+  }
   const craneYellow = new THREE.MeshStandardMaterial({ color: 0xe8b21e, roughness: 0.6 });
   const craneGrey = new THREE.MeshStandardMaterial({ color: 0x6b6f73, roughness: 0.8 });
   const craneWhite = new THREE.MeshStandardMaterial({ color: 0xf0f0ee, roughness: 0.6 });
-  const mastGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
+  const loadMat = new THREE.MeshStandardMaterial({ color: 0xe9e1cf, roughness: 0.9 });
+  const mastGeo = new THREE.BoxGeometry(2.4, 1, 2.4);
   mastGeo.translate(0, 0.5, 0);
   const cranes = SF.cranes.map((c, i) => {
     const g = new THREE.Group();
     g.position.set(c.x, 0, c.z);
-    const mast = new THREE.Mesh(mastGeo, craneYellow);
+    const mast = new THREE.Mesh(mastGeo, latticeMat(1, c.h / 2.4));
     mast.castShadow = true;
     g.add(mast);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 6), craneGrey);
+    foot.position.y = 0.5;
+    g.add(foot);
     const head = new THREE.Group();
     const add = (geo, mat, x, y, z) => {
       const m = new THREE.Mesh(geo, mat);
@@ -371,19 +486,26 @@
       head.add(m);
       return m;
     };
-    add(new THREE.BoxGeometry(c.jib, 1.3, 1.3), craneYellow, c.jib / 2, 0, 0);
-    add(new THREE.BoxGeometry(14, 1.3, 1.3), craneYellow, -7, 0, 0);
+    add(new THREE.BoxGeometry(c.jib, 1.5, 1.5), latticeMat(c.jib / 1.5, 1), c.jib / 2, 0, 0);
+    add(new THREE.BoxGeometry(14, 1.5, 1.5), latticeMat(14 / 1.5, 1), -7, 0, 0);
     add(new THREE.BoxGeometry(4.5, 3.2, 2.6), craneGrey, -11.5, -1.6, 0);
-    add(new THREE.CylinderGeometry(0, 1.6, 8, 4), craneYellow, 0, 4.6, 0);
-    add(new THREE.BoxGeometry(2.6, 2.6, 2.6), craneWhite, 2, -1.9, 1.6);
-    const cable = add(new THREE.BoxGeometry(0.18, 1, 0.18), craneGrey, c.jib * 0.62, -0.5, 0);
-    cable.geometry.translate(0, -0.5, 0);
-    cable.scale.y = 22;
-    cable.position.y = -0.6;
-    add(new THREE.BoxGeometry(1.6, 1.2, 1.6), craneGrey, c.jib * 0.62, -23, 0);
+    add(new THREE.CylinderGeometry(0, 1.7, 8, 4), craneYellow, 0, 4.7, 0);
+    add(new THREE.BoxGeometry(2.6, 2.6, 2.6), craneWhite, 2, -2, 1.7);
+    // tie bars from the apex to the jib and counter-jib
+    for (const [x1, len] of [[c.jib * 0.7, Math.hypot(c.jib * 0.7, 8)], [-12, Math.hypot(12, 8)]]) {
+      const tie = add(new THREE.BoxGeometry(len, 0.22, 0.22), craneGrey, x1 / 2, 4.7, 0);
+      tie.rotation.z = -Math.atan2(8, x1);
+      tie.castShadow = false;
+    }
+    const hx = c.jib * 0.62;
+    const cableGeo = new THREE.BoxGeometry(0.18, 1, 0.18);
+    cableGeo.translate(0, -0.5, 0);
+    const cable = add(cableGeo, craneGrey, hx, -0.7, 0);
+    const hook = add(new THREE.BoxGeometry(1.4, 1.1, 1.4), craneGrey, hx, 0, 0);
+    const load = add(new THREE.BoxGeometry(4.2, 2.6, 1.1), loadMat, hx, 0, 0);
     g.add(head);
     building.add(g);
-    return { ...c, g, mast, head, phase: i * 1.7 };
+    return { ...c, g, mast, head, cable, hook, load, phase: i * 1.7 };
   });
 
   function updateCranes(year, t, animate) {
@@ -391,10 +513,56 @@
       const f = smooth(clamp((year - c.from) / 0.8, 0, 1)) * smooth(clamp((c.to - year) / 0.6, 0, 1));
       c.g.visible = f > 0.001;
       if (!c.g.visible) continue;
-      c.mast.scale.y = Math.max(0.01, c.h * f);
-      c.head.position.y = c.h * f;
-      if (animate) c.head.rotation.y = c.phase + Math.sin(t * 0.22 + c.phase) * 1.3;
+      const h = c.h * f;
+      c.mast.scale.y = Math.max(0.01, h);
+      c.head.position.y = h;
+      if (animate) {
+        c.head.rotation.y = c.phase + Math.sin(t * 0.22 + c.phase) * 1.3;
+        c.cycle = (t * 0.09 + c.phase * 0.37) % 1;
+      }
+      // the hook goes down empty and comes back up carrying a stone panel
+      const cyc = c.cycle || 0;
+      const up = cyc < 0.5;
+      const k = smooth(up ? 1 - cyc * 2 : (cyc - 0.5) * 2);
+      const len = lerp(8, Math.max(9, h * 0.6), k);
+      c.cable.scale.y = len;
+      c.hook.position.y = -0.7 - len - 0.5;
+      c.load.position.y = c.hook.position.y - 1.9;
+      c.load.visible = up && f > 0.9;
     }
+  }
+
+  /* ---------- the building site ---------- */
+
+  const yard = new THREE.Group();
+  const cabins = new THREE.Group();
+  building.add(yard, cabins);
+  {
+    const r = mulberry32(7);
+    const stoneMats = [0xd6c8ab, 0xb5a184, 0xe9e1cf].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+    const blockGeo = new THREE.BoxGeometry(2.8, 1.1, 1.4);
+    for (let i = 0; i < 20; i++) {
+      const x = 40 + r() * 14, z = -52 + r() * 21, ry = r() * Math.PI;
+      const n = 1 + Math.floor(r() * 3);
+      for (let k = 0; k < n; k++) {
+        const m = new THREE.Mesh(blockGeo, stoneMats[Math.floor(r() * 3)]);
+        m.position.set(x, 0.55 + k * 1.1, z);
+        m.rotation.y = ry + (r() - 0.5) * 0.3;
+        m.castShadow = m.receiveShadow = true;
+        yard.add(m);
+      }
+    }
+    const cabinGeo = new THREE.BoxGeometry(2.6, 2.6, 6.2);
+    for (const [x, y, z] of [[-53, 0, -22], [-53, 2.6, -22], [-53, 0, -14.5], [-53, 2.6, -14.5], [-53, 0, -7]]) {
+      const m = new THREE.Mesh(cabinGeo, craneWhite);
+      m.position.set(x, y + 1.3, z);
+      m.castShadow = true;
+      cabins.add(m);
+    }
+  }
+  function updateSite(year) {
+    yard.visible = (year >= 1883 && year < 1936.56) || (year >= 1940 && year < 2034.3);
+    cabins.visible = year >= 1990 && year < 2034.3;
   }
 
   /* ---------- the fire of 1936 ---------- */
@@ -505,7 +673,7 @@
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch > 0) cam.radius = clamp((cam.radius * pinch) / d, 60, 900);
+        if (pinch > 0) cam.radius = clamp((cam.radius * pinch) / d, 30, 900);
         pinch = d;
       } else if (p.button === 2 || p.shift) {
         const k = cam.radius / 900;
@@ -528,7 +696,7 @@
       (e) => {
         e.preventDefault();
         setAuto(false);
-        cam.radius = clamp(cam.radius * Math.exp(e.deltaY * 0.001), 60, 900);
+        cam.radius = clamp(cam.radius * Math.exp(e.deltaY * 0.001), 30, 900);
       },
       { passive: false }
     );
@@ -543,6 +711,64 @@
     cam.target.y = lerp(cam.target.y, clamp(highest * 0.42, 10, 74), k);
     cam.radius = lerp(cam.radius, autoRadius(highest), k);
     cam.phi = lerp(cam.phi, 1.36, k);
+  }
+
+  /* ---------- hover labels ---------- */
+
+  const tipEl = $('tip');
+  const pickables = [];
+  for (const p of parts) for (const m of p.group.children) { m.userData.part = p; pickables.push(m); }
+  const raycaster = new THREE.Raycaster();
+  const pointerNDC = new THREE.Vector2();
+  const hover = { x: 0, y: 0, dirty: false, last: 0, part: null, inside: false };
+  function hideTip() {
+    hover.dirty = hover.inside = false;
+    hover.part = null;
+    tipEl.hidden = true;
+  }
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || e.buttons) return hideTip();
+    hover.x = e.clientX;
+    hover.y = e.clientY;
+    hover.dirty = hover.inside = true;
+  });
+  canvas.addEventListener('pointerleave', hideTip);
+  canvas.addEventListener('pointerdown', hideTip);
+  function describe(p) {
+    const bits = [];
+    if (!p.approx) {
+      const a = Math.floor(p.keys[0][0]), b = Math.floor(p.keys[p.keys.length - 1][0]);
+      bits.push((p.planned ? 'forecast ' : '') + (a === b ? a : a + '–' + b));
+    }
+    if (!p.minor) bits.push('top at ' + (p.tower ? p.yMax.toFixed(1) : Math.round(p.yMax)) + ' m');
+    if (p.progress < 1) bits.push(Math.round(p.progress * 100) + '% built');
+    return bits.join(' · ');
+  }
+  function updateTip(now) {
+    // re-check under a resting cursor too: the scene keeps changing beneath it
+    if (hover.inside && now - hover.last > 350) hover.dirty = true;
+    if (hover.dirty && now - hover.last > 70) {
+      hover.dirty = false;
+      hover.last = now;
+      const rect = canvas.getBoundingClientRect();
+      pointerNDC.set(((hover.x - rect.left) / rect.width) * 2 - 1, -((hover.y - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hit = raycaster.intersectObjects(pickables, false).find((h) => {
+        const p = h.object.userData.part;
+        return p.group.visible && h.point.y <= p.plane.constant + 0.05;
+      });
+      hover.part = hit ? hit.object.userData.part : null;
+      if (hover.part) {
+        tipEl.style.left = Math.min(hover.x + 16, window.innerWidth - 280) + 'px';
+        tipEl.style.top = hover.y + 18 + 'px';
+      }
+    }
+    const p = hover.part;
+    tipEl.hidden = !p;
+    if (p) {
+      tipEl.firstElementChild.textContent = p.label;
+      tipEl.lastElementChild.textContent = describe(p);
+    }
   }
 
   /* ---------- playback state and interface ---------- */
@@ -760,10 +986,12 @@
     const highest = updateParts(state.year);
     updateCity(state.year);
     updateCranes(state.year, clock, state.playing);
+    updateSite(state.year);
     updateFire(state.year, dt);
     updateAutoCamera(highest, dt);
     applyCamera();
     refreshUI(highest);
+    updateTip(now);
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
@@ -784,6 +1012,6 @@
     state.playing = true;
     state.holdUntil = performance.now() + 900;
   }
-  SF.debug = { state, cam, parts, setYear };
+  SF.debug = { state, cam, parts, setYear, renderer };
   requestAnimationFrame(frame);
 })();
