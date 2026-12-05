@@ -95,6 +95,78 @@
       g.fillRect(0, h - 1.5, w, 1.5);
     });
   }
+  // Oak, sawn along the grain: one tile is 1.6 m long and 0.4 m across, and it
+  // repeats without a seam in both directions.
+  function woodTexture() {
+    return canvasTexture(1024, 256, (g, w, h) => {
+      const r = mulberry32(88);
+      const TAU = Math.PI * 2;
+      g.fillStyle = 'rgb(187,151,106)';
+      g.fillRect(0, 0, w, h);
+      // broad bands of early and late wood
+      for (let i = 0; i < 30; i++) {
+        const y = r() * h, t = 5 + r() * 24, a = 0.05 + r() * 0.11;
+        g.fillStyle = r() < 0.55 ? `rgba(146,104,60,${a})` : `rgba(230,202,158,${a})`;
+        for (const o of [-h, 0, h]) g.fillRect(0, y + o, w, t);
+      }
+      // the grain: long lines that wander a little and close up on themselves
+      for (let i = 0; i < 340; i++) {
+        const y0 = r() * h, amp = 0.8 + r() * 4.5, k = 1 + Math.floor(r() * 3), ph = r() * TAU;
+        g.strokeStyle = r() < 0.78 ? `rgba(104,70,36,${0.07 + r() * 0.26})` : `rgba(236,210,168,${0.08 + r() * 0.16})`;
+        g.lineWidth = 0.5 + r() * 1.5;
+        for (const o of [-h, 0, h]) {
+          g.beginPath();
+          for (let x = 0; x <= w; x += 16) {
+            const u = (x / w) * TAU;
+            const y = y0 + o + amp * Math.sin(u * k + ph) + amp * 0.4 * Math.sin(u * (k * 3 + 1) + ph * 1.7);
+            if (x) g.lineTo(x, y);
+            else g.moveTo(x, y);
+          }
+          g.stroke();
+        }
+      }
+      // flat-sawn boards show the growth rings as long pointed arches
+      for (let n = 0; n < 3; n++) {
+        const cx = r() * w, cy = r() * h, rings = [];
+        for (let i = 1; i <= 9; i++) rings.push([i * 36 * (0.9 + r() * 0.2), i * 3.1, 0.1 + r() * 0.16, 0.8 + r() * 1.3]);
+        for (const ox of [-w, 0, w])
+          for (const oy of [-h, 0, h])
+            for (const [rx, ry, a, lw] of rings) {
+              g.strokeStyle = `rgba(108,72,38,${a})`;
+              g.lineWidth = lw;
+              g.beginPath();
+              g.ellipse(cx + ox, cy + oy, rx, ry, 0, 0, TAU);
+              g.stroke();
+            }
+      }
+      // open pores, the short dark flecks that make oak look like oak
+      for (let i = 0; i < 9000; i++) {
+        g.fillStyle = `rgba(78,50,24,${0.1 + r() * 0.22})`;
+        g.fillRect(r() * w, r() * h, 2 + r() * 9, 1);
+      }
+    });
+  }
+  // A board with the grain running along its length. Texture coordinates are in
+  // metres, so every board shows wood at the same scale, each from a different
+  // part of the plank.
+  function board(w, h, d, x, y, z, rng, rx = 0) {
+    const geo = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    const size = [w, h, d];
+    const L = size.indexOf(Math.max(w, h, d));
+    const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+    const ou = rng(), ov = rng();
+    for (let i = 0; i < pos.count; i++) {
+      const p = [pos.getX(i), pos.getY(i), pos.getZ(i)], n = [nor.getX(i), nor.getY(i), nor.getZ(i)];
+      const face = n.findIndex((c) => Math.abs(c) > 0.5);
+      const axes = [0, 1, 2].filter((a) => a !== face);
+      // along the grain where the face runs with it; end grain otherwise
+      const along = axes.includes(L) ? L : axes[0];
+      const across = axes.find((a) => a !== along);
+      uv.setXY(i, p[along] / 1.6 + ou, p[across] / 0.4 + ov);
+    }
+    if (rx) geo.rotateX(rx);
+    return geo.translate(x, y, z);
+  }
   function floorTexture() {
     return canvasTexture(512, 512, (g, w, h) => {
       const r = mulberry32(11);
@@ -615,7 +687,7 @@
   SF.createInterior = function (renderer, canvas) {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x15120f);
-    const camera = new THREE.PerspectiveCamera(72, 1, 0.15, 400);
+    const camera = new THREE.PerspectiveCamera(72, 1, 0.2, 400);
     const features = []; // meshes that answer "what am I looking at?"
     const tag = (mesh, title, text) => {
       mesh.userData.info = { title, text };
@@ -1066,21 +1138,44 @@
       tag(pipes, 'The organ', 'Installed in 2010 for the consecration, with 1,492 pipes. Because of the size of the nave, more organs are planned around the church, playable together from one console.');
     }
 
-    /* seating in the nave */
+    /* seating in the nave: oak benches facing the altar */
     {
-      const wood = new THREE.MeshStandardMaterial({ color: 0xa8845a, roughness: 0.6 });
-      const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-      const bench = mergeGeometries([
-        box(5.3, 0.06, 0.42, 0, 0.45, 0), box(5.3, 0.5, 0.05, 0, 0.72, 0.2),
-        box(0.06, 0.95, 0.46, -2.6, 0.475, 0), box(0.06, 0.95, 0.46, 2.6, 0.475, 0), box(0.06, 0.45, 0.4, 0, 0.225, 0),
-      ]);
+      const grain = woodTexture();
+      const wood = new THREE.MeshStandardMaterial({ map: grain, bumpMap: grain, bumpScale: 0.4, roughness: 0.52 });
+      const rng = mulberry32(31);
+      const b = (w, h, d, x, y, z, rx) => board(w, h, d, x, y, z, rng, rx);
+      const LEAN = 0.2; // the back leans away from the sitter
+      // No two faces may lie in the same plane, or they flicker against each
+      // other: every long board runs a centimetre into the end panels, and
+      // parts that meet overlap instead of ending flush.
+      const LONG = 5.22;
+      const parts = [
+        b(LONG, 0.04, 0.21, 0, 0.45, -0.115), b(LONG, 0.04, 0.21, 0, 0.45, 0.105), // seat, two boards
+        b(LONG, 0.07, 0.03, 0, 0.36, -0.2), // apron under the front edge
+        b(LONG, 0.04, 0.07, 0, 0.955, 0.335), // top rail, under the caps of the end panels
+        b(LONG, 0.02, 0.11, 0, 0.66, 0.37), // ledge for the row behind
+        b(LONG, 0.045, 0.13, 0, 0.13, 0.5), // foot rail for the row behind
+        b(LONG, 0.09, 0.03, 0, 0.2, 0.2), // stretcher
+      ];
+      for (const y of [0.6, 0.73, 0.86]) parts.push(b(LONG, 0.105, 0.028, 0, y, 0.225 + (y - 0.47) * LEAN, LEAN)); // back slats
+      for (const x of [-2.625, 2.625]) {
+        parts.push(b(0.05, 0.98, 0.68, x, 0.49, 0.1)); // end panels, as deep as the bench
+        parts.push(b(0.09, 0.03, 0.72, x, 0.995, 0.1)); // and their caps
+        parts.push(b(0.036, 0.125, 0.15, x, 0.0625, 0.512)); // they carry the foot rail
+      }
+      for (const x of [-0.88, 0.88]) parts.push(b(0.045, 0.445, 0.38, x, 0.2225, 0)); // supports, let into the seat
+      const bench = mergeGeometries(parts);
       const rows = 28;
       const benches = new THREE.InstancedMesh(bench, wood, rows * 2);
       const m4 = new THREE.Matrix4();
+      const tone = new THREE.Color();
       for (let k = 0; k < rows; k++)
         for (const s of [-1, 1]) {
+          const i = k * 2 + (s > 0 ? 1 : 0);
           m4.makeTranslation(s * 3.55, 0, 19.5 + k * 1.1);
-          benches.setMatrixAt(k * 2 + (s > 0 ? 1 : 0), m4);
+          benches.setMatrixAt(i, m4);
+          // no two benches have aged quite alike
+          benches.setColorAt(i, tone.setRGB(0.9 + rng() * 0.1, 0.87 + rng() * 0.1, 0.83 + rng() * 0.1));
         }
       scene.add(benches);
       for (const s of [-1, 1]) obstacles.push({ x0: s > 0 ? 0.85 : -6.25, x1: s > 0 ? 6.25 : -0.85, z0: 19.1, z1: 19.5 + rows * 1.1 });
