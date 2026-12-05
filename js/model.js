@@ -186,6 +186,31 @@
     b.sphere(key, w * 0.3, x, y + shaft + spire, z, 6, 4);
   }
 
+  // a standing figure, as abstract as the scale allows
+  function figure(b, key, x, y, z, h) {
+    b.box(key, h * 0.3, h * 0.74, h * 0.22, x, y, z);
+    b.sphere(key, h * 0.13, x, y + h * 0.87, z, 6, 4);
+  }
+  // a sculpture group on its ledge, under a small canopy
+  function figureGroup(b, key, ledge, x, y, z, n, h) {
+    const w = n * h * 0.42 + 0.7;
+    b.box(ledge, w, 0.35, 1.3, x, y - 0.35, z);
+    b.prism(ledge, w + 0.4, 0.9, 1.1, x, y + h * 1.12, z);
+    for (let i = 0; i < n; i++) figure(b, key, x + (i - (n - 1) / 2) * h * 0.42, y, z + 0.1, h * (0.86 + 0.07 * ((i * 7) % 3)));
+  }
+  // a tapered strut between two points
+  const UP = new V3(0, 1, 0);
+  function strut(b, key, from, to, r0, r1, seg = 6) {
+    const d = new V3().subVectors(to, from);
+    const len = d.length();
+    const m = new THREE.Matrix4().compose(
+      new V3().addVectors(from, to).multiplyScalar(0.5),
+      new THREE.Quaternion().setFromUnitVectors(UP, d.normalize()),
+      new V3(1, 1, 1)
+    );
+    b.add(new THREE.CylinderGeometry(r1, r0, len, seg), key, m);
+  }
+
   /* ---------- towers ---------- */
 
   // The twelve bell towers: plain base, louvred parabolic shaft between twelve
@@ -387,7 +412,19 @@
     /* 1889–1894: apse wall with seven radiating chapels and pinnacles */
     def('apse', (b) => {
       b.add(new THREE.CylinderGeometry(19.5, 19.5, 26, 28, 1, true, Math.PI / 2, Math.PI), 'stoneOld', TRS(APSE.x, 8 + 13, APSE.z));
-      for (const s of [-1, 1]) b.box('stoneOld', 2, 26, 3.4, s * 19.5, 8, APSE.z + 1.6);
+      for (const s of [-1, 1]) {
+        b.box('stoneOld', 2, 26, 3.4, s * 19.5, 8, APSE.z + 1.6);
+        // the two spiral-stair turrets that flank the apse
+        const tx = s * 22, tz = APSE.z + 3.4;
+        b.cyl('stoneOld', 2.3, 2.5, 36, tx, 8, tz, 8);
+        b.cyl('stoneOldDk', 2.8, 2.8, 0.7, tx, 43.6, tz, 8);
+        b.cone('stoneOld', 2.6, 10, tx, 44, tz, 8);
+        b.sphere('stoneOld', 0.6, tx, 54.3, tz, 6, 4);
+        for (let k = 0; k < 7; k++) {
+          const a = s * (0.6 + k * 0.9);
+          b.box('dark', 0.7, 2, 0.3, tx + Math.sin(a) * 2.42, 11 + k * 4.4, tz + Math.cos(a) * 2.42, a);
+        }
+      }
       const glass = ['glassCool', 'glassGreen', 'glassGold'];
       for (let i = 0; i < 7; i++) {
         const ang = chapelAngle(i);
@@ -447,7 +484,7 @@
             );
           }
         }
-        for (let i = 0; i < Math.round(w * 4.5); i++) {
+        for (let i = 0; i < Math.round(w * 3); i++) {
           const px = x + (rnd() - 0.5) * (w - 1.2);
           const py = doorH + 3 + rnd() * (h + gable * 0.35 - doorH - 4);
           if (Math.abs(px - x) < doorW / 2 + 0.6 && py < doorH + doorW) continue;
@@ -459,8 +496,26 @@
       portal(-14.5, 10, 20, 5, 12, 3.6, 8); // Hope
       portal(14.5, 10, 20, 5, 12, 3.6, 8); // Faith
 
-      b.disc('glassCool', 1.9, 0, 21, 9.2);
-      b.sphere('mosaicGold', 0.55, 0, 16.6, 9.5, 6, 4); // star of Bethlehem
+      b.disc('glassCool', 1.9, 0, 25, 9.2);
+      b.sphere('mosaicGold', 0.55, 0, 20.4, 9.6, 6, 4); // star of Bethlehem
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        b.cone('mosaicGold', 0.16, 0.9, Math.sin(a) * 0.85, 19.95 + Math.cos(a) * 0.85, 9.6, 4);
+      }
+      // the sculpture groups, tier by tier
+      const group = (x, y, z, n, h) => figureGroup(b, 'stoneMid', 'stoneOldDk', x, y, z, n, h);
+      group(0, 15.8, 9.75, 3, 2.3); // the Holy Family
+      group(-4.95, 6.2, 9.75, 3, 2.0); // adoration of the Magi
+      group(4.95, 6.2, 9.75, 3, 2.0); // adoration of the shepherds
+      group(-3.9, 19.6, 9.75, 2, 1.8); // angel musicians
+      group(3.9, 19.6, 9.75, 2, 1.8);
+      group(0, 30.5, 9.75, 2, 2.6); // coronation of Mary
+      for (const s of [-1, 1]) {
+        group(s * 14.5 - 3.1, 4.6, 8.75, 2, 1.9); // flight into Egypt / the Visitation
+        group(s * 14.5 + 3.1, 4.6, 8.75, 2, 1.9); // massacre of the innocents / Jesus the carpenter
+        group(s * 14.5, 13, 8.75, 3, 2.0); // betrothal of Mary and Joseph / Jesus among the doctors
+        group(s * 14.5, 22.2, 8.75, 1, 2.2);
+      }
       // the cypress, with its doves
       b.cone('cypress', 2.3, 10, 0, 43, 6, 8);
       b.cone('cypress', 1.7, 4, 0, 50.5, 6, 8);
@@ -605,8 +660,12 @@
       b.box('stoneNew', 45, 30, 44.8, 0, 0, NAVE_Z0 + 22.4);
       for (const x of [-15, -7.5, 7.5, 15])
         for (let k = 0; k < BAYS; k++) {
-          b.cyl('stoneNew', 0.8, 1, 30, x, 0, bayZ(k), 8);
-          b.cyl('stonePale', 1.5, 0.8, 2, x, 20, bayZ(k), 8); // the knot where each column branches
+          const z = bayZ(k);
+          b.cyl('stoneNew', 0.8, 1, 20.5, x, 0, z, 8);
+          b.cyl('stonePale', 1.4, 0.8, 1.8, x, 20.5, z, 8); // the knot where each column branches
+          for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            strut(b, 'stoneNew', new V3(x, 22, z), new V3(x + dx * 2.9, 30, z + dz * 2.9), 0.5, 0.3);
+          }
         }
       for (const s of [-1, 1]) {
         const glass = s > 0 ? ['glassCool', 'glassGreen'] : ['glassWarm', 'glassRed'];
@@ -662,6 +721,11 @@
       b.box('stoneNew', 60, 30, 30.4, 0, 0, 0);
       b.box('stoneNew', 60, 18.2, 18, 0, 29.8, 0);
       b.prism('roof', 19, 8, 60, 0, 48, 0, Math.PI / 2);
+      for (const sx of [-1, 1])
+        for (const xx of [20, 26.5]) {
+          b.cone('stonePale', 3.2, 9, sx * xx, 53, 0, 4, Math.PI / 4);
+          b.sphere('mosaicGold', 0.6, sx * xx, 62.3, 0, 8, 6);
+        }
       b.box('stoneNew', 31, 60, 31, 0, 0, 0); // crossing block that carries the central towers
       b.box('stoneNewDk', 31.8, 0.9, 31.8, 0, 59.4, 0);
       b.add(new THREE.CylinderGeometry(13, 21.9, 6, 4), 'roof', TRS(0, 63, 0, Math.PI / 4));

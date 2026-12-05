@@ -145,6 +145,8 @@
   #tip { position: fixed; z-index: 5; max-width: 264px; padding: 7px 11px 8px; border-radius: 8px; pointer-events: none; font-size: 12px; color: var(--muted); }
   #tip[hidden] { display: none; }
   #tip b { display: block; font: 500 15px/1.25 var(--serif); color: var(--ink); }
+  #tip p { margin: 5px 0 0; color: #453b2e; line-height: 1.35; }
+  #tip p:empty { display: none; }
   #hint { position: fixed; right: 22px; bottom: 96px; font-size: 11.5px; color: rgba(43, 36, 27, 0.6); text-shadow: 0 0 8px rgba(255, 255, 255, 0.8); pointer-events: none; }
   #fatal { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #f4efe4; font: 18px var(--serif); }
   #fatal[hidden] { display: none; }
@@ -190,7 +192,7 @@
   <ul id="work-list"></ul>
 </aside>
 
-<div id="tip" class="panel" hidden><b></b><span></span></div>
+<div id="tip" class="panel" hidden><b></b><span></span><p></p></div>
 
 <div id="hint">Hover a part for its name · drag to orbit · scroll to zoom · right-drag to pan</div>
 

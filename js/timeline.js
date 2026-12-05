@@ -193,6 +193,48 @@
     { id: 'gloryT4', label: 'Glory tower · St James the Greater', planned: true, keys: [[2027.5, 0], [2033.8, 1]] },
   ];
 
+  // One line about each part, shown when you point at it.
+  const bell = 'Hollow and louvred so the sound of its bells can carry over the city.';
+  SF.partInfo = {
+    crypt: 'Begun in neo-Gothic style by Villar and finished by Gaudí, who is buried here.',
+    workshop: 'Gaudí worked here, and slept here in his last months. It burnt in July 1936.',
+    apse: 'Seven chapels in a half-circle. The gargoyles are snails, lizards and frogs; the pinnacles are ears of wheat and wild herbs.',
+    natFacade: 'Three portals, Hope, Charity and Faith, telling the story of the birth of Christ. The only façade built in Gaudí’s lifetime.',
+    cloisterNat: 'Gaudí wrapped the church in a cloister to keep out the noise of the street.',
+    natT1: 'The only tower finished while Gaudí was alive.',
+    natT2: 'Finished after Gaudí’s death, to his design. ' + bell,
+    natT3: 'Finished after Gaudí’s death, to his design. ' + bell,
+    natT4: 'Finished after Gaudí’s death, to his design. ' + bell,
+    schools: 'A school for the builders’ children. Its rippling brick roof is what makes such thin walls stiff.',
+    passFacade: 'Bare and hard on purpose, from a drawing Gaudí made in 1911: the suffering and death of Christ.',
+    passT1: bell,
+    passT2: bell,
+    passT3: bell,
+    passT4: bell,
+    passPorch: 'Six leaning columns like bones or tree trunks, and angular figures carved by Josep Maria Subirachs.',
+    passPediment: 'A colonnade of eighteen bone-shaped columns, completed in 2018.',
+    cloisterPas: 'Gaudí wrapped the church in a cloister to keep out the noise of the street.',
+    cloisterNave: 'Gaudí wrapped the church in a cloister to keep out the noise of the street.',
+    naveAisles: 'Five aisles. Inside, the columns split into branches like a forest; windows are cool colours on the east, warm on the west.',
+    naveVault: 'The main vault is 45 m above the floor, pierced by openings that let daylight filter down.',
+    transept: 'The crossing rests on four great columns of porphyry and carries the six central towers.',
+    apseUpper: 'Closes the apse at 75 m, beneath the tower of the Virgin Mary.',
+    gloryBase: 'The future main entrance, facing the sea. It will be the largest of the three façades.',
+    sacristy: 'A twelve-sided dome on a corner of the site. A second one is planned.',
+    mary: 'Crowned with a twelve-pointed star of glass that is lit at night.',
+    evLuke: 'Topped by Luke’s symbol, a winged ox.',
+    evMark: 'Topped by Mark’s symbol, a winged lion.',
+    evMatthew: 'Topped by Matthew’s symbol, a winged man.',
+    evJohn: 'Topped by John’s symbol, an eagle.',
+    jesus: 'The tallest church tower in the world. Gaudí kept it just below the height of Montjuïc, so as not to outdo the hill.',
+    assumption: 'A chapel on the axis of the church, behind the apse, dedicated to the Assumption of Mary.',
+    gloryPorch: 'Gaudí left only a study model: a porch crowned with lantern-like spires. The stairway would bridge the street.',
+    gloryT1: 'Planned. ' + bell,
+    gloryT2: 'Planned. The Glory towers will be the tallest of the twelve bell towers, up to 120 m.',
+    gloryT3: 'Planned. The Glory towers will be the tallest of the twelve bell towers, up to 120 m.',
+    gloryT4: 'Planned. ' + bell,
+  };
+
   // Tower cranes: position in building coordinates, mast height, years on site.
   SF.cranes = [
     { x: -41, z: 27, h: 122, jib: 42, from: 1957, to: 1978 },

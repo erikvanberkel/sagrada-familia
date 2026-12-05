@@ -142,7 +142,8 @@
       }
       g.dispose();
     };
-    const half = BLOCK / 2, D = 20, edge = BLOCK - 2 * CHAMFER;
+    const SIDEWALK = 4.5;
+    const half = BLOCK / 2 - SIDEWALK, D = 20, edge = BLOCK - 2 * CHAMFER - 4;
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a);
       const place = (w, h, d, lx, lz) => addBox(w, h, d, lx * ca + lz * sa, -lx * sa + lz * ca, a);
@@ -156,7 +157,7 @@
         u += w;
       }
       const ac = a + Math.PI / 4;
-      const dist = (half - CHAMFER / 2) * Math.SQRT2 - D / 2;
+      const dist = (BLOCK / 2 - CHAMFER / 2) * Math.SQRT2 - SIDEWALK - D / 2;
       addBox(CHAMFER * Math.SQRT2 + 2, 15 + r() * 9, D, Math.sin(ac) * dist, Math.cos(ac) * dist, ac);
     }
     if (r() < 0.7) {
@@ -256,7 +257,7 @@
     for (let side = 0; side < 4; side++) {
       const a = (side * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a);
       for (let k = -2; k <= 2; k++) {
-        const lx = k * 17, lz = BLOCK / 2 + 4.5;
+        const lx = k * 17, lz = BLOCK / 2 - 2;
         streetSpots.push({
           x: lot.x + lx * ca + lz * sa, z: lot.z - lx * sa + lz * ca,
           s: 0.75 + rng() * 0.4, year: lot.year + rng() * 8,
@@ -292,6 +293,57 @@
   const BZ = building.position.z;
 
   const PLANNED_TINT = new THREE.Color(0xa9c8ea);
+
+  // Adds world-space surface detail to a standard material without textures or UVs.
+  function addSurfaceDetail(material, fragmentBody) {
+    material.onBeforeCompile = (shader) => {
+      const varyings = '\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\n';
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>' + varyings)
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNrm = normalize(mat3(modelMatrix) * normal);'
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>' + varyings + 'float sfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n'
+        )
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + fragmentBody);
+    };
+    material.customProgramCacheKey = () => fragmentBody;
+  }
+  // Ashlar: staggered courses with mortar joints up close, stone-to-stone colour variation further out.
+  const MASONRY = `{
+    float dist = length(vWPos - cameraPosition);
+    float isWall = 1.0 - smoothstep(0.55, 0.8, abs(vWNrm.y));
+    float row = floor(vWPos.y / 0.9);
+    float u = (vWPos.x + vWPos.z * 0.97) / 1.8 + 0.5 * mod(row, 2.0);
+    vec2 f = vec2(fract(u), fract(vWPos.y / 0.9));
+    float joint = max(1.0 - smoothstep(0.0, 0.05, f.x), 1.0 - smoothstep(0.0, 0.09, f.y));
+    float tone = sfHash(vec2(floor(u), row)) - 0.5;
+    float nearFade = 1.0 - smoothstep(70.0, 260.0, dist);
+    float farFade = 1.0 - smoothstep(250.0, 800.0, dist);
+    diffuseColor.rgb *= 1.0 + isWall * (tone * 0.17 * farFade - joint * 0.2 * nearFade);
+  }`;
+  // Rows of windows and ground-floor shopfronts on the city's buildings.
+  const WINDOWS = `{
+    float dist = length(vWPos - cameraPosition);
+    float isWall = step(abs(vWNrm.y), 0.5);
+    float u = dot(vWPos.xz, normalize(vec2(-vWNrm.z, vWNrm.x) + 1e-5));
+    vec2 g = vec2(u / 2.9, vWPos.y / 3.3);
+    vec2 f = fract(g);
+    vec2 w = fwidth(g) * 0.75;
+    float win = smoothstep(0.27 - w.x, 0.27 + w.x, f.x) * (1.0 - smoothstep(0.73 - w.x, 0.73 + w.x, f.x))
+              * smoothstep(0.28 - w.y, 0.28 + w.y, f.y) * (1.0 - smoothstep(0.84 - w.y, 0.84 + w.y, f.y));
+    float upper = step(3.3, vWPos.y);
+    float shop = (1.0 - upper) * smoothstep(0.1 - w.x, 0.1 + w.x, f.x) * (1.0 - smoothstep(0.9 - w.x, 0.9 + w.x, f.x))
+               * step(0.25, f.y) * step(f.y, 0.88);
+    float lit = step(0.9, sfHash(floor(g) + 3.0));
+    float fade = 1.0 - smoothstep(300.0, 900.0, dist);
+    vec3 glass = mix(vec3(0.14, 0.17, 0.21), vec3(0.42, 0.40, 0.33), lit);
+    diffuseColor.rgb = mix(diffuseColor.rgb, glass, isWall * fade * 0.85 * max(win * upper, shop));
+  }`;
   function makeMaterial(key, plane, planned) {
     const def = SF.palette[key];
     const m = new THREE.MeshStandardMaterial({
@@ -305,8 +357,11 @@
       clipShadows: true,
     });
     if (planned) m.color.lerp(PLANNED_TINT, 0.55);
+    if (/^stone|^brick/.test(key)) addSurfaceDetail(m, MASONRY);
     return m;
   }
+
+  addSurfaceDetail(blockMat, WINDOWS);
 
   // Scaffolding: a lattice that hugs the growing edge of each part.
   function cylLattice(seg, levels) {
@@ -565,6 +620,145 @@
     cabins.visible = year >= 1990 && year < 2034.3;
   }
 
+  /* ---------- street life ---------- */
+
+  const STREETS = [-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5].map((k) => k * PITCH);
+  const CITY_LEN = 9 * PITCH;
+
+  // dashed centre lines, painted once cars are common
+  const laneMat = (() => {
+    const c = document.createElement('canvas');
+    c.width = 4;
+    c.height = 32;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f2efe6';
+    g.fillRect(0, 0, 4, 14);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1, CITY_LEN / 9);
+    return new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: 0, depthWrite: false });
+  })();
+  for (const k of STREETS) {
+    for (const turned of [false, true]) {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.45, CITY_LEN), laneMat);
+      line.rotation.x = -Math.PI / 2;
+      if (turned) line.rotation.z = Math.PI / 2;
+      line.position.set(turned ? 0 : k, 0.04, turned ? k : 0);
+      scene.add(line);
+    }
+  }
+
+  // traffic
+  const carGeo = mergeTinted([
+    tinted(new THREE.BoxGeometry(1.8, 0.8, 4.3).translate(0, 0.7, 0), 0xffffff),
+    tinted(new THREE.BoxGeometry(1.6, 0.65, 2.3).translate(0, 1.4, -0.2), 0x9fb4c4),
+  ]);
+  const CAR_COLOURS = [0x2a2a2c, 0x2a2a2c, 0xe8e6e0, 0xb9bcc0, 0x8d2f2a, 0x2f4f7a, 0xd8b23a, 0x55606a, 0x1f1f20];
+  const carData = [];
+  for (let i = 0; i < 150; i++) {
+    const dir = rng() < 0.5 ? 1 : -1;
+    carData.push({
+      alongZ: rng() < 0.5, line: STREETS[Math.floor(rng() * STREETS.length)] + dir * 3.4, dir,
+      speed: 7 + rng() * 6, phase: rng() * CITY_LEN, since: 1912 + Math.pow(rng(), 0.8) * 78,
+    });
+  }
+  const carMesh = new THREE.InstancedMesh(carGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }), carData.length);
+  carData.forEach((c, i) => carMesh.setColorAt(i, new THREE.Color(CAR_COLOURS[Math.floor(rng() * CAR_COLOURS.length)])));
+  carMesh.castShadow = true;
+  carMesh.frustumCulled = false;
+  scene.add(carMesh);
+
+  // people: pedestrians on the pavements, visitors in front of the façades, workers in the yard
+  const personGeo = mergeTinted([
+    tinted(new THREE.BoxGeometry(0.5, 1.25, 0.34).translate(0, 0.63, 0), 0xffffff),
+    tinted(new THREE.SphereGeometry(0.2, 6, 5).translate(0, 1.48, 0), 0xe0b99a),
+  ]);
+  const CLOTHES = [0x394b66, 0x7a2f2f, 0xd9d4c7, 0x2f2f33, 0x5c7a52, 0xc98f3d, 0x8a8f99, 0xb65a7a, 0x3d6d8a];
+  const people = [];
+  const walker = (ax, az, bx, bz, since) =>
+    people.push({ ax, az, bx, bz, since, speed: 0.9 + rng() * 0.7, phase: rng() * 2, len: Math.hypot(bx - ax, bz - az) });
+  for (const lot of lots) {
+    if (Math.max(Math.abs(lot.x), Math.abs(lot.z)) > PITCH) continue; // only the blocks around the church
+    for (let side = 0; side < 4; side++) {
+      const a = (side * Math.PI) / 2, ca = Math.cos(a), sa = Math.sin(a);
+      for (let n = 0; n < 5; n++) {
+        const lz = BLOCK / 2 - 0.8 - rng() * 2.4;
+        const l0 = -42 + rng() * 50, l1 = l0 + 14 + rng() * 22;
+        walker(
+          lot.x + l0 * ca + lz * sa, lot.z - l0 * sa + lz * ca,
+          lot.x + l1 * ca + lz * sa, lot.z - l1 * sa + lz * ca,
+          lot.year + rng() * 70
+        );
+      }
+    }
+  }
+  const standing = (x0, x1, z0, z1, n, from, to) => {
+    for (let i = 0; i < n; i++) {
+      const x = lerp(x0, x1, rng()), z = lerp(z0, z1, rng());
+      const dx = (rng() - 0.5) * 5, dz = (rng() - 0.5) * 5;
+      walker(x, z, x + dx, z + dz, lerp(from, to, rng()));
+      people[people.length - 1].speed = 0.25 + rng() * 0.3;
+    }
+  };
+  standing(41, 56, -34, 28, 95, 1955, 2012); // visitors in front of the Nativity façade
+  standing(-56, -47, -6, 30, 40, 1978, 2015); // and the Passion façade
+  standing(38, 55, -58, -38, 10, 1884, 1960); // masons in the stone yard
+  const peopleMesh = new THREE.InstancedMesh(
+    personGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), people.length
+  );
+  people.forEach((p, i) => peopleMesh.setColorAt(i, new THREE.Color(CLOTHES[Math.floor(rng() * CLOTHES.length)])));
+  peopleMesh.castShadow = true;
+  peopleMesh.frustumCulled = false;
+  scene.add(peopleMesh);
+
+  // a few drifting clouds
+  const clouds = [];
+  {
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    const puff = new THREE.IcosahedronGeometry(1, 1);
+    for (let i = 0; i < 9; i++) {
+      const g = new THREE.Group();
+      const n = 4 + Math.floor(rng() * 4);
+      for (let k = 0; k < n; k++) {
+        const m = new THREE.Mesh(puff, cloudMat);
+        const r = 32 + rng() * 34;
+        m.scale.set(r * 1.5, r * 0.6, r);
+        m.position.set((k - n / 2) * 44 + rng() * 20, rng() * 12, (rng() - 0.5) * 50);
+        g.add(m);
+      }
+      g.position.set((rng() - 0.5) * 3400, 430 + rng() * 240, (rng() - 0.5) * 3400);
+      scene.add(g);
+      clouds.push({ g, speed: 5 + rng() * 5 });
+    }
+  }
+
+  const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const wrap = (v, len) => ((((v + len / 2) % len) + len) % len) - len / 2;
+  function updateLife(year, t, dt) {
+    laneMat.opacity = 0.75 * smooth(clamp((year - 1950) / 15, 0, 1));
+    carData.forEach((c, i) => {
+      if (year < c.since) return carMesh.setMatrixAt(i, _zero);
+      const along = wrap(c.phase + c.dir * c.speed * t, CITY_LEN);
+      if (c.alongZ) _m4.makeRotationY(c.dir > 0 ? 0 : Math.PI).setPosition(-c.line, 0, along);
+      else _m4.makeRotationY(c.dir > 0 ? Math.PI / 2 : -Math.PI / 2).setPosition(along, 0, c.line);
+      carMesh.setMatrixAt(i, _m4);
+    });
+    carMesh.instanceMatrix.needsUpdate = true;
+
+    const siteQuiet = year >= 1936.56 && year < 1939.3;
+    people.forEach((p, i) => {
+      if (year < p.since || (siteQuiet && Math.abs(p.ax) < 60 && Math.abs(p.az) < 60)) return peopleMesh.setMatrixAt(i, _zero);
+      const cyc = ((t * p.speed) / Math.max(1, p.len) + p.phase) % 2;
+      const k = cyc < 1 ? cyc : 2 - cyc; // there and back
+      _m4.makeRotationY(Math.atan2(p.bx - p.ax, p.bz - p.az) + (cyc < 1 ? 0 : Math.PI))
+        .setPosition(lerp(p.ax, p.bx, k), 0.06, lerp(p.az, p.bz, k));
+      peopleMesh.setMatrixAt(i, _m4);
+    });
+    peopleMesh.instanceMatrix.needsUpdate = true;
+
+    for (const c of clouds) c.g.position.x = wrap(c.g.position.x + c.speed * dt, 3600);
+  }
+
   /* ---------- the fire of 1936 ---------- */
 
   const puffTex = (() => {
@@ -766,8 +960,9 @@
     const p = hover.part;
     tipEl.hidden = !p;
     if (p) {
-      tipEl.firstElementChild.textContent = p.label;
-      tipEl.lastElementChild.textContent = describe(p);
+      tipEl.children[0].textContent = p.label;
+      tipEl.children[1].textContent = describe(p);
+      tipEl.children[2].textContent = SF.partInfo[p.id] || '';
     }
   }
 
@@ -987,6 +1182,7 @@
     updateCity(state.year);
     updateCranes(state.year, clock, state.playing);
     updateSite(state.year);
+    updateLife(state.year, clock, dt);
     updateFire(state.year, dt);
     updateAutoCamera(highest, dt);
     applyCamera();
